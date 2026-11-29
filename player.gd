@@ -34,6 +34,14 @@ const LOOK_PITCH_RATE := 1.6  # rad/s at full right-stick deflection
 const CAM_PITCH_BASE := -0.314  # rad (-18 deg), the chase-camera pitch
 const CAM_PITCH_MIN := -0.96    # rad (-55 deg), camera high, looking down
 const CAM_PITCH_MAX := 0.21     # rad (+12 deg), camera low, looking up
+# Camera-clip chunk: every chase-camera SpringArm3D sweeps a sphere of
+# this radius instead of a thin ray. Measured in Godot 4.3: with no
+# shape the arm parks the camera ON the wall face (SpringArm3D.margin
+# does nothing on the ray path), and a ray can graze past a corner, so
+# the near plane and the KayKit tiles (0.12 m proud of the collision
+# box) ended up inside the wall. The sweep keeps the camera at least
+# this far from every collision surface (tile 0.12 m + near plane).
+const CAM_SPRING_RADIUS := 0.3
 const INTERACT_RANGE := 3.5   # m, max distance to enter the car
 const EXIT_SIDE_OFFSET := 2.0  # m, player placed this far to the car's side
 const EXIT_FRONT_OFFSET := 3.0  # m, fallback in front of / behind the car
@@ -234,6 +242,27 @@ func _build_camera() -> void:
 	_player_cam.fov = 65.0
 	_cam_arm.add_child(_player_cam)
 	_cam_yaw = rotation.y
+	harden_camera_arm(_cam_arm, [self])
+
+
+## Camera-clip chunk: turn a chase-camera SpringArm3D into a sphere
+## sweep (CAM_SPRING_RADIUS) that ignores the bodies in `exclude` (the
+## player capsule, the car being driven). Without the exclusion the
+## sphere starts inside the player's own capsule and the sweep pins the
+## camera to the head. Same layer mask as before (default 1: terrain,
+## buildings, cars), so nothing else about the camera changes. Safe to
+## call again: the shape is made once, the exclusions are reset.
+static func harden_camera_arm(arm: SpringArm3D, exclude: Array) -> void:
+	if arm == null or not is_instance_valid(arm):
+		return
+	if not (arm.shape is SphereShape3D):
+		var sphere := SphereShape3D.new()
+		sphere.radius = CAM_SPRING_RADIUS
+		arm.shape = sphere
+	arm.clear_excluded_objects()
+	for b in exclude:
+		if b is CollisionObject3D and is_instance_valid(b):
+			arm.add_excluded_object((b as CollisionObject3D).get_rid())
 
 
 ## Coordinator-facing: (re)build/return the player chase camera. Call after
@@ -548,6 +577,10 @@ func enter_car(car: CharacterBody3D) -> bool:
 	visible = false
 	velocity = Vector3.ZERO
 	# Switch to the car chase camera (built by main.gd under the car).
+	# Camera-clip chunk: every car's arm (main, carjacked, mission and
+	# police cars all use the "CameraArm" path) gets the sphere sweep
+	# here, so the car files themselves stay untouched.
+	harden_camera_arm(car.get_node_or_null("CameraArm") as SpringArm3D, [car, self])
 	_car_cam = car.get_node_or_null("CameraArm/ChaseCamera") as Camera3D
 	if _car_cam != null:
 		_car_cam.make_current()

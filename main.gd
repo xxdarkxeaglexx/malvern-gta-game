@@ -31,6 +31,24 @@ const ELEV_RANGE := 68.79  # m; local y = pixel * 68.79 (base +70.11 baked in)
 const HEIGHTMAP_PATH := "res://assets/malvern_heightmap_16bit.png"
 const SPAWN_POS := Vector3(-3.5, 0.0, 2.4)  # on South Main St, 4.3 m from origin
 const SPAWN_YAW := 0.61  # rad; facing NNW up South Main St
+# Camera-clip chunk: building collision. Each building box in the GLB's
+# BuildingsCollision mesh becomes one convex shape (same corners, same
+# roof), and every ground-standing box has its bottom pushed this far
+# down into the ground, so no wall bottom floats above a slope (83 of
+# the 211 boxes had a corner more than 0.3 m above the terrain, up to
+# 4.2 m). Roof spires (small boxes sitting on a roof) keep their bottom.
+const BUILDING_FOUNDATION_DROP := 8.0  # m
+const BUILDING_SPIRE_MAX_RADIUS := 4.0  # m, corner-to-centre, spire test
+const BUILDING_SPIRE_MIN_LIFT := 2.0  # m above the ground = sits on a roof
+# Big footprints are cut into pieces no longer than this per side (same
+# outline, same volume). Measured: the physics sweep (GJK) missed a
+# 183 x 236 m box entirely and the camera ended inside it; pieces this
+# size are swept exactly. Neighbouring pieces OVERLAP by
+# BUILDING_PIECE_OVERLAP: with butt-jointed pieces the player sank
+# 0.45 m into a wall right at a seam (each piece pushed it sideways
+# into the other), overlapping pieces push it straight back out.
+const BUILDING_PIECE_MAX := 24.0  # m
+const BUILDING_PIECE_OVERLAP := 3.0  # m into each neighbour
 
 # Real OSM emergency POIs (see emergency_poi.json for sources).
 # Marker spots sit just outside each footprint; the buildings themselves
@@ -191,6 +209,40 @@ var _solid_stop_phys0 := 0
 var _solid_mission_idx := 0
 var _solid_side_captured := false
 var _sl_pending_capture := ""  # tag awaiting a frame_post_draw capture
+# --solid ALL-buildings stages (camera-clip chunk): every building box
+# (202 OSM + the gas-station stores) walked into at RUN speed from each
+# open side, driven into once, and run past every corner with the
+# camera on the building side. The camera is checked every frame.
+const SA_CAM_NEAR := 0.15  # m: closer than this = camera in the KayKit tile layer (0.12 m proud of the collision)
+const SA_BODY_LEAK := 0.1  # m: player/car-centre clearance below this = through the wall
+const SA_CAR_LEAK := 0.3  # m: car-centre clearance below this = through the wall
+var _sa_boxes: Array = []  # every collision box (spires included), for the checks
+var _sa_list: Array = []  # indices into _sa_boxes of the buildings under test
+var _sa_i := 0  # index into _sa_list
+var _sa_side := 0
+var _sa_target := Vector2.ZERO  # wall point the run aims at
+var _sa_min := 999.0  # closest body clearance to the target box this run
+var _sa_any_min := 999.0  # closest body clearance to ANY box this run
+var _sa_frames := 0
+var _sa_leaks := 0
+var _sa_walk_leaks := 0
+var _sa_car_leaks := 0
+var _sa_corner_leaks := 0
+var _sa_walk_runs := 0
+var _sa_walk_reached := 0
+var _sa_enclosed := 0  # sides with no open ground in front (shared walls)
+var _sa_car_runs := 0
+var _sa_car_reached := 0
+var _sa_car_none := 0  # buildings with no 15 m clear approach for a car
+var _sa_corner_runs := 0
+var _sa_corner_skipped := 0
+var _sa_cam_frames := 0
+var _sa_cam_inside := 0
+var _sa_cam_near := 0
+var _sa_cam_min := 999.0
+var _sa_cam_worst := ""
+var _sa_leaked := {}  # building index -> true
+var _sa_proven := {}  # building index -> true (a walk or the car reached its wall)
 # --traffic probe state (people + traffic chunk).
 var traffic_probe := false  # --traffic probe (people + traffic chunk)
 var traffic: Node3D = null  # traffic.gd: civilian traffic cars
@@ -376,6 +428,10 @@ var _controls_arm1 := 0.0
 var _mouse_look_dragging := false
 var frames := 0
 var phys_frames := 0
+# Camera-clip chunk: one entry per building collision box (corners in
+# x/z, original bottom + roof y, spire flag). Filled at load, read by
+# the --solid probe; never touched per frame.
+var building_boxes: Array = []
 var _fps_count := 0
 var _fps_time := 0.0
 var _last_hp := 100
@@ -1361,18 +1417,158 @@ func _build_buildings() -> void:
 	var inst: Node = scene.instantiate()
 	inst.name = "Buildings"
 	add_child(inst)
+	## Camera-clip chunk: the collision is no longer one concave
+	## trimesh. Measured in Godot 4.3 (headless, every building): the
+	## chase camera's sphere sweep against the trimesh's huge wall
+	## triangles sometimes stopped 0.01 m from a wall (or slid under a
+	## floating wall bottom), so the camera still ended up inside. The
+	## same boxes as convex shapes give exact sweeps, rays and pushes.
+	## Same corners, same roofs, same layers (1 + BUILDING_LAYER); only
+	## the floating bottoms are pushed down into the ground.
 	var count := 0
 	for mi in _all_mesh_instances(inst):
 		if mi.name == "BuildingsCollision":
-			mi.create_trimesh_collision()
-			for child in mi.get_children():
-				if child is StaticBody3D:
-					child.collision_layer |= PedestrianManager.BUILDING_LAYER
-					mi.remove_child(child)
-					inst.add_child(child)
+			var body := _build_building_collision(mi)
+			inst.add_child(body)
 			count += 1
 			mi.queue_free()
 	print("Buildings KayKit: collision_meshes=%d" % count)
+
+
+## Camera-clip chunk: one StaticBody3D with one ConvexPolygonShape3D per
+## building box of the collision mesh (no extra nodes: shapes go on
+## shape owners). Load-time only — never runs per frame.
+func _build_building_collision(mi: MeshInstance3D) -> StaticBody3D:
+	var t0 := Time.get_ticks_usec()
+	var faces: PackedVector3Array = mi.mesh.get_faces()
+	var xf: Transform3D = mi.transform
+	for i in faces.size():
+		faces[i] = xf * faces[i]
+	building_boxes = building_boxes_from_faces(faces)
+	var body := StaticBody3D.new()
+	body.name = "BuildingsCollision_col"
+	body.collision_layer = 1 | PedestrianManager.BUILDING_LAYER
+	var spires := 0
+	var dropped := 0
+	for b in building_boxes:
+		var c: Vector2 = b["c"]
+		var radius := 0.0
+		for p in b["poly"]:
+			radius = maxf(radius, (p as Vector2).distance_to(c))
+		var lift: float = float(b["ymin"]) - sample_height(c.x, c.y)
+		var spire: bool = radius < BUILDING_SPIRE_MAX_RADIUS and lift > BUILDING_SPIRE_MIN_LIFT
+		b["spire"] = spire
+		var bottom: float = float(b["ymin"])
+		if spire:
+			spires += 1
+		else:
+			bottom -= BUILDING_FOUNDATION_DROP
+			dropped += 1
+		b.erase("verts")
+		# Every box has a flat bottom and a flat roof (2 heights per
+		# box, checked on all 211), so a piece is its 4 corners at the
+		# bottom and at the roof.
+		var poly: PackedVector2Array = b["poly"]
+		var top: float = float(b["ymax"])
+		var pieces: Array = [poly]
+		if poly.size() == 4:
+			var len_u: float = poly[0].distance_to(poly[1])
+			var len_v: float = poly[0].distance_to(poly[3])
+			var nu: int = maxi(1, ceili(len_u / BUILDING_PIECE_MAX))
+			var nv: int = maxi(1, ceili(len_v / BUILDING_PIECE_MAX))
+			if nu > 1 or nv > 1:
+				pieces = []
+				var ou: float = BUILDING_PIECE_OVERLAP / maxf(len_u, 0.01)
+				var ov: float = BUILDING_PIECE_OVERLAP / maxf(len_v, 0.01)
+				for iu in nu:
+					for iv in nv:
+						var u0: float = maxf(float(iu) / nu - ou, 0.0)
+						var u1: float = minf(float(iu + 1) / nu + ou, 1.0)
+						var v0: float = maxf(float(iv) / nv - ov, 0.0)
+						var v1: float = minf(float(iv + 1) / nv + ov, 1.0)
+						pieces.append(PackedVector2Array([
+							_quad_point(poly, u0, v0), _quad_point(poly, u1, v0),
+							_quad_point(poly, u1, v1), _quad_point(poly, u0, v1)]))
+		for piece in pieces:
+			var pts := PackedVector3Array()
+			for c2 in piece:
+				pts.append(Vector3(c2.x, bottom, c2.y))
+				pts.append(Vector3(c2.x, top, c2.y))
+			var shape := ConvexPolygonShape3D.new()
+			shape.points = pts
+			var owner_id := body.create_shape_owner(body)
+			body.shape_owner_add_shape(owner_id, shape)
+	print("Buildings collision: boxes=%d convex_pieces=%d foundations_dropped=%d spires=%d build_ms=%.1f" % [
+		building_boxes.size(), body.get_shape_owners().size(), dropped, spires,
+		float(Time.get_ticks_usec() - t0) / 1000.0])
+	return body
+
+
+## Point at (u, v) in 0..1 across a 4-corner footprint (bilinear).
+static func _quad_point(q: PackedVector2Array, u: float, v: float) -> Vector2:
+	return q[0].lerp(q[1], u).lerp(q[3].lerp(q[2], u), v)
+
+
+## Camera-clip chunk: split a triangle soup (the BuildingsCollision mesh)
+## into its separate boxes — triangles that share a corner belong to the
+## same box (union-find on corners snapped to 1 cm). Returns one dict per
+## box: "poly" = bottom corners in x/z ordered around the centre, "c" =
+## centre, "ymin"/"ymax", "verts" = the box's distinct corners.
+static func building_boxes_from_faces(faces: PackedVector3Array) -> Array:
+	var ntri: int = faces.size() / 3
+	var parent := PackedInt32Array()
+	parent.resize(ntri)
+	for t in ntri:
+		parent[t] = t
+	var first_tri := {}
+	for t in ntri:
+		for k in 3:
+			var p: Vector3 = faces[t * 3 + k]
+			var key := Vector3i(roundi(p.x * 100.0), roundi(p.y * 100.0), roundi(p.z * 100.0))
+			if first_tri.has(key):
+				var ra := _uf_find(parent, t)
+				var rb := _uf_find(parent, int(first_tri[key]))
+				if ra != rb:
+					parent[ra] = rb
+			else:
+				first_tri[key] = t
+	var groups := {}
+	for t in ntri:
+		var r := _uf_find(parent, t)
+		if not groups.has(r):
+			groups[r] = {}
+		for k in 3:
+			var p2: Vector3 = faces[t * 3 + k]
+			groups[r][Vector3i(roundi(p2.x * 100.0), roundi(p2.y * 100.0), roundi(p2.z * 100.0))] = p2
+	var out: Array = []
+	for r in groups.keys():
+		var verts: Array = (groups[r] as Dictionary).values()
+		var ymin := INF
+		var ymax := -INF
+		for v in verts:
+			ymin = minf(ymin, (v as Vector3).y)
+			ymax = maxf(ymax, (v as Vector3).y)
+		var corners: Array = []
+		var c := Vector2.ZERO
+		for v in verts:
+			if absf((v as Vector3).y - ymin) < 0.01:
+				var xz := Vector2((v as Vector3).x, (v as Vector3).z)
+				corners.append(xz)
+				c += xz
+		if corners.is_empty():
+			continue
+		c /= float(corners.size())
+		corners.sort_custom(func(a: Vector2, b: Vector2) -> bool: return (a - c).angle() < (b - c).angle())
+		out.append({"poly": PackedVector2Array(corners), "c": c, "ymin": ymin, "ymax": ymax,
+			"verts": verts, "spire": false})
+	return out
+
+
+static func _uf_find(parent: PackedInt32Array, i: int) -> int:
+	while parent[i] != i:
+		parent[i] = parent[parent[i]]
+		i = parent[i]
+	return i
 
 
 func _build_roads() -> void:
@@ -4884,6 +5080,156 @@ func _sl_ray(from: Vector3, to: Vector3, mask: int) -> Dictionary:
 	return get_world_3d().direct_space_state.intersect_ray(q)
 
 
+## --solid ALL (camera-clip chunk): every collision box as
+## {poly, c, r, ymin, ymax, spire, name}. OSM boxes come from
+## building_boxes (bottom = the dropped foundation, spires keep theirs);
+## each gas station adds its store box. _sa_list = the buildings to test.
+func _sa_collect() -> void:
+	_sa_boxes = []
+	_sa_list = []
+	for b in building_boxes:
+		var poly: PackedVector2Array = b["poly"]
+		var c: Vector2 = b["c"]
+		var r := 0.0
+		for p in poly:
+			r = maxf(r, p.distance_to(c))
+		var spire: bool = bool(b["spire"])
+		var ymin: float = float(b["ymin"]) - (0.0 if spire else BUILDING_FOUNDATION_DROP)
+		_sa_boxes.append({"poly": poly, "c": c, "r": r, "ymin": ymin, "ymax": float(b["ymax"]),
+			"spire": spire, "name": "box%d@(%.0f,%.0f)" % [_sa_boxes.size(), c.x, c.y]})
+		if not spire and poly.size() == 4:
+			_sa_list.append(_sa_boxes.size() - 1)
+	for body in find_children("GasStationCollision_*", "StaticBody3D", true, false):
+		for gc in body.get_children():
+			if gc is CollisionShape3D and (gc as CollisionShape3D).shape is BoxShape3D:
+				var bs: Vector3 = ((gc as CollisionShape3D).shape as BoxShape3D).size
+				if bs.x < 4.0:
+					continue  # pillars, pumps, pole sign: not a building
+				var gx: Transform3D = (gc as Node3D).global_transform
+				var poly2 := PackedVector2Array()
+				for k in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+					var w: Vector3 = gx * Vector3(k.x * bs.x * 0.5, 0.0, k.y * bs.z * 0.5)
+					poly2.append(Vector2(w.x, w.z))
+				var c2 := Vector2(gx.origin.x, gx.origin.z)
+				var r2 := 0.0
+				for p2 in poly2:
+					r2 = maxf(r2, p2.distance_to(c2))
+				_sa_boxes.append({"poly": poly2, "c": c2, "r": r2, "ymin": gx.origin.y - bs.y * 0.5,
+					"ymax": gx.origin.y + bs.y * 0.5, "spire": false,
+					"name": "%s_store@(%.0f,%.0f)" % [str(body.name), c2.x, c2.y]})
+				_sa_list.append(_sa_boxes.size() - 1)
+				break  # the first big box is the store
+
+
+## Signed x/z distance to a convex footprint: negative = inside.
+static func _sa_sd(p: Vector2, poly: PackedVector2Array) -> float:
+	var inside := true
+	var sgn := 0.0
+	var d := INF
+	for i in poly.size():
+		var a: Vector2 = poly[i]
+		var e: Vector2 = poly[(i + 1) % poly.size()]
+		var cr: float = (e - a).cross(p - a)
+		if sgn == 0.0:
+			sgn = signf(cr)
+		elif cr != 0.0 and signf(cr) != sgn:
+			inside = false
+		d = minf(d, p.distance_to(Geometry2D.get_closest_point_to_segment(p, a, e)))
+	return -d if inside else d
+
+
+## Signed 3D clearance from a point to box bi (negative = inside).
+func _sa_clear3(p: Vector3, bi: int) -> float:
+	var b: Dictionary = _sa_boxes[bi]
+	var dxz: float = _sa_sd(Vector2(p.x, p.z), b["poly"])
+	var dy: float = maxf(float(b["ymin"]) - p.y, p.y - float(b["ymax"]))
+	if dxz < 0.0 and dy < 0.0:
+		return maxf(dxz, dy)
+	return Vector2(maxf(dxz, 0.0), maxf(dy, 0.0)).length()
+
+
+## Closest box to p: Vector2(clearance, box index). Boxes more than 3 m
+## away are not measured (999 = nothing within 3 m).
+func _sa_nearest(p: Vector3) -> Vector2:
+	var best := 999.0
+	var bi := -1
+	for i in _sa_boxes.size():
+		var b: Dictionary = _sa_boxes[i]
+		if Vector2(p.x, p.z).distance_to(b["c"]) - float(b["r"]) > 3.0:
+			continue
+		var cl := _sa_clear3(p, i)
+		if cl < best:
+			best = cl
+			bi = i
+	return Vector2(best, bi)
+
+
+## True when ground point p is at least `need` m (x/z) from every
+## ground-standing box except `skip`, and inside the terrain.
+func _sa_open(p: Vector2, skip: int, need: float) -> bool:
+	var lim: float = TERRAIN_SIZE * 0.5 - 10.0
+	if absf(p.x) > lim or absf(p.y) > lim:
+		return false
+	for i in _sa_boxes.size():
+		if i == skip:
+			continue
+		var b: Dictionary = _sa_boxes[i]
+		if bool(b["spire"]):
+			continue
+		if p.distance_to(b["c"]) - float(b["r"]) > need + 1.0:
+			continue
+		if _sa_sd(p, b["poly"]) < need:
+			return false
+	return true
+
+
+## Wall `side` of box bi: [a, e, t (along a->e), n (outward)].
+func _sa_wall(bi: int, side: int) -> Array:
+	var poly: PackedVector2Array = _sa_boxes[bi]["poly"]
+	var a: Vector2 = poly[side % poly.size()]
+	var e: Vector2 = poly[(side + 1) % poly.size()]
+	var t: Vector2 = (e - a).normalized()
+	var n := Vector2(t.y, -t.x)
+	if _sa_sd(a.lerp(e, 0.5) + n * 0.5, poly) < 0.0:
+		n = -n
+	return [a, e, t, n]
+
+
+## Every frame of the ALL stages: where is the camera that is drawing?
+func _sa_cam_check(tag: String) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var cp := cam.global_position
+	var r := _sa_nearest(cp)
+	_sa_cam_frames += 1
+	if r.x < _sa_cam_min:
+		_sa_cam_min = r.x
+		_sa_cam_worst = "%s cam=%s box=%s" % [tag, str(cp), str(_sa_boxes[int(r.y)]["name"]) if r.y >= 0.0 else "-"]
+	if r.x < SA_CAM_NEAR:
+		if r.x < 0.0:
+			_sa_cam_inside += 1
+		else:
+			_sa_cam_near += 1
+		if _sa_cam_inside + _sa_cam_near <= 25:
+			print("SOLID camera_%s %s cam=%s player=%s box=%s clear=%.2f" % [
+				"inside" if r.x < 0.0 else "near", tag, str(cp), str(player.global_position),
+				str(_sa_boxes[int(r.y)]["name"]), r.x])
+
+
+func _sa_next_side() -> void:
+	_sa_side += 1
+	if _sa_side > 3:
+		_sa_side = 0
+		_sa_i += 1
+
+
+func _sa_body_leak(tag: String, bi: int, detail: String) -> void:
+	_sa_leaks += 1
+	_sa_leaked[bi] = true
+	_sl_check("solid_all_%s_%s" % [tag, str(_sa_boxes[bi]["name"])], false, detail)
+
+
 func _solid_step(delta: float) -> void:
 	# Per-frame guard (same reason as the missions/police probes).
 	var f := Engine.get_process_frames()
@@ -4920,6 +5266,8 @@ func _solid_step(delta: float) -> void:
 								faces = (sh as ConcavePolygonShape3D).get_faces().size() / 3
 							print("SOLID audit buildings_body name=%s layer=%d shape=%s faces=%d" % [
 								str(ch.name), ch.collision_layer, str(sh), faces])
+							print("SOLID audit buildings_body name=%s convex_pieces=%d boxes=%d" % [
+								str(ch.name), (ch as StaticBody3D).get_shape_owners().size(), building_boxes.size()])
 						elif ch is MeshInstance3D:
 							print("SOLID audit buildings_mesh name=%s" % [str(ch.name)])
 				print("SOLID audit player layer=%d mask=%d car layer=%d mask=%d" % [
@@ -5140,9 +5488,278 @@ func _solid_step(delta: float) -> void:
 					"moved=%.1f m (need > 2)" % [moved14])
 				_solid_mission_idx += 1
 				if _solid_mission_idx >= SOLID_MISSION_POINTS.size():
-					_sl_goto(15)
+					_sl_goto(20)  # camera-clip chunk: ALL-buildings stages, then 15
 				else:
 					_sl_goto(13)
+		20:  # ALL setup: every building box, counts, then the walks.
+			if not _solid_entered:
+				_solid_entered = true
+				if day_night != null:
+					day_night.set_time_of_day(10.0)
+					day_night.set_paused(true)
+				_sa_collect()
+				_sa_i = 0
+				_sa_side = 0
+				var n_osm := 0
+				for bi0 in _sa_list:
+					if str(_sa_boxes[bi0]["name"]).begins_with("box"):
+						n_osm += 1
+				var n_spires := 0
+				for b0 in _sa_boxes:
+					if bool(b0["spire"]):
+						n_spires += 1
+				print("SOLID ALL start boxes=%d buildings=%d (osm=%d gas_stores=%d) roof_spires=%d" % [
+					_sa_boxes.size(), _sa_list.size(), n_osm, _sa_list.size() - n_osm, n_spires])
+			if _solid_stage_time >= 0.2:
+				_sl_goto(21)
+		21:  # ALL walk setup: building _sa_i, side _sa_side. A side with
+			# no open ground 4 m out (shared wall, river, map edge) is
+			# counted as enclosed and skipped; the others are run into.
+			if _sa_i >= _sa_list.size():
+				_sa_i = 0
+				_sl_goto(23)
+			else:
+				var bi21: int = _sa_list[_sa_i]
+				var w21: Array = _sa_wall(bi21, _sa_side)
+				var start21 := Vector2.INF
+				for f21 in [0.5, 0.25, 0.75]:
+					var wp: Vector2 = (w21[0] as Vector2).lerp(w21[1], f21)
+					var st: Vector2 = wp + (w21[3] as Vector2) * 4.0
+					if not _sa_open(st, bi21, 1.0):
+						continue
+					var clear_path := true
+					for d21 in [0.6, 1.2, 1.8, 2.4, 3.0, 3.6]:
+						if not _sa_open(wp + (w21[3] as Vector2) * d21, bi21, 0.5):
+							clear_path = false
+							break
+					if clear_path:
+						start21 = st
+						_sa_target = wp
+						break
+				if start21 == Vector2.INF:
+					_sa_enclosed += 1
+					_sa_next_side()
+					_sl_goto(21)
+				else:
+					if gs != null:
+						gs.clear_wanted("solid probe")
+					_m_teleport_player(start21.x, start21.y)
+					_cj_face_player_camera(Vector3(_sa_target.x, 0.0, _sa_target.y))
+					_sa_min = 999.0
+					_sa_any_min = 999.0
+					_solid_phys0 = phys_frames
+					_sl_move_down()
+					Input.action_press("run")
+					_sl_goto(22)
+		22:  # ALL walk run: 70 physics frames at RUN speed (8 m/s, the
+			# wall is 4 m away). The body centre must stay outside.
+			var bi22: int = _sa_list[_sa_i]
+			var pc22: Vector3 = player.global_position + Vector3(0.0, 0.9, 0.0)
+			_sa_min = minf(_sa_min, _sa_clear3(pc22, bi22))
+			_sa_any_min = minf(_sa_any_min, _sa_nearest(pc22).x)
+			_sa_cam_check("walk")
+			if phys_frames - _solid_phys0 >= 70:
+				_sl_move_up()
+				Input.action_release("run")
+				_sa_walk_runs += 1
+				if _sa_min <= 0.6:
+					_sa_walk_reached += 1
+					_sa_proven[bi22] = true
+				if _sa_min < SA_BODY_LEAK or _sa_any_min < SA_BODY_LEAK:
+					_sa_walk_leaks += 1
+					_sa_body_leak("walk_side%d" % _sa_side, bi22,
+						"min_clear_target=%.2f m min_clear_any=%.2f m player=%s" % [
+							_sa_min, _sa_any_min, str(player.global_position)])
+				_sa_next_side()
+				if _sa_side == 0 and _sa_i % 25 == 0:
+					print("SOLID ALL walk progress %d/%d runs=%d reached=%d enclosed=%d leaks=%d cam_inside=%d cam_near=%d" % [
+						_sa_i, _sa_list.size(), _sa_walk_runs, _sa_walk_reached, _sa_enclosed,
+						_sa_leaks, _sa_cam_inside, _sa_cam_near])
+				_sl_goto(21)
+		23:  # ALL car setup: into the main car once, then for each
+			# building a 15 m clear run-up square to one wall, auto-drive.
+			if player != null and not player.is_in_car:
+				var cp23: Vector3 = car.global_position
+				_m_teleport_player(cp23.x + 2.0, cp23.z)
+				player.enter_car(car)
+			if _sa_i >= _sa_list.size():
+				car.auto_drive = false
+				car.respawn(car.global_position, car.rotation.y)
+				var exited23: bool = player.exit_car() if player.is_in_car else true
+				print("SOLID ALL car done exited=%s" % [str(exited23)])
+				_sa_i = 0
+				_sa_side = 0
+				_sl_goto(25)
+			else:
+				var bi23: int = _sa_list[_sa_i]
+				var found23 := false
+				for side23 in 4:
+					var w23: Array = _sa_wall(bi23, side23)
+					for f23 in [0.5, 0.3, 0.7]:
+						var wp23: Vector2 = (w23[0] as Vector2).lerp(w23[1], f23)
+						var n23: Vector2 = w23[3]
+						var st23: Vector2 = wp23 + n23 * 15.0
+						if not _sa_open(st23, bi23, 3.0):
+							continue
+						var ok23 := true
+						var d23 := 3.0
+						while d23 < 15.0:
+							if not _sa_open(wp23 + n23 * d23, bi23, 1.6):
+								ok23 = false
+								break
+							d23 += 1.5
+						if ok23:
+							found23 = true
+							_sa_target = wp23
+							if gs != null:
+								gs.clear_wanted("solid probe")
+							car.respawn(Vector3(st23.x, sample_height(st23.x, st23.y) + 0.5, st23.y), atan2(n23.x, n23.y))
+							car.set_physics_process(true)
+							car.auto_drive = true
+							break
+					if found23:
+						break
+				if not found23:
+					_sa_car_none += 1
+					_sa_i += 1
+					_sl_goto(23)
+				else:
+					_sa_min = 999.0
+					_sa_any_min = 999.0
+					_solid_phys0 = phys_frames
+					_solid_car_stopped = false
+					_sl_goto(24)
+		24:  # ALL car run: drive until the centre is 2.6 m from the wall
+			# (nose on it), keep pushing 30 frames, max 300 frames.
+			var bi24: int = _sa_list[_sa_i]
+			var cc24: Vector3 = car.global_position + Vector3(0.0, 0.5, 0.0)
+			_sa_min = minf(_sa_min, _sa_clear3(cc24, bi24))
+			_sa_any_min = minf(_sa_any_min, _sa_nearest(cc24).x)
+			_sa_cam_check("car")
+			if not _solid_car_stopped and _sa_min <= 2.6:
+				_solid_car_stopped = true
+				_solid_stop_phys0 = phys_frames
+			var done24: bool = phys_frames - _solid_phys0 >= 300 \
+				or (_solid_car_stopped and phys_frames - _solid_stop_phys0 >= 30)
+			if done24:
+				car.auto_drive = false
+				_sa_car_runs += 1
+				if _sa_min <= 2.6:
+					_sa_car_reached += 1
+					_sa_proven[bi24] = true
+				if _sa_min < SA_CAR_LEAK or _sa_any_min < SA_CAR_LEAK:
+					_sa_car_leaks += 1
+					_sa_body_leak("car", bi24, "min_clear_target=%.2f m min_clear_any=%.2f m car=%s" % [
+						_sa_min, _sa_any_min, str(car.global_position)])
+				_sa_i += 1
+				if _sa_i % 25 == 0:
+					print("SOLID ALL car progress %d/%d driven=%d reached=%d no_approach=%d leaks=%d cam_inside=%d cam_near=%d" % [
+						_sa_i, _sa_list.size(), _sa_car_runs, _sa_car_reached, _sa_car_none,
+						_sa_leaks, _sa_cam_inside, _sa_cam_near])
+				_sl_goto(23)
+		25:  # ALL corner setup: building _sa_i, corner _sa_side. Start
+			# 5 m before the corner, 0.7 m off the wall, camera turned so
+			# it hangs on the BUILDING side (pitch alternates base / low).
+			if _sa_i >= _sa_list.size():
+				_sl_goto(27)
+			else:
+				var bi25: int = _sa_list[_sa_i]
+				var w25: Array = _sa_wall(bi25, _sa_side)
+				var t25: Vector2 = w25[2]
+				var n25: Vector2 = w25[3]
+				var st25: Vector2 = (w25[1] as Vector2) - t25 * 5.0 + n25 * 0.7
+				if not _sa_open(st25, bi25, 0.6):
+					_sa_corner_skipped += 1
+					_sa_next_side()
+					_sl_goto(25)
+				else:
+					if gs != null:
+						gs.clear_wanted("solid probe")
+					_m_teleport_player(st25.x, st25.y)
+					var yaw25: float = atan2(-n25.x, -n25.y)
+					var pitch25: float = player.CAM_PITCH_BASE if _sa_side % 2 == 0 else player.CAM_PITCH_MAX
+					player.orbit_camera(wrapf(yaw25 - player.debug_cam_yaw(), -PI, PI),
+						pitch25 - player.debug_cam_pitch())
+					# Camera looks along +n, so stick-right moves along (-n.y, n.x).
+					var sx25: float = 1.0 if Vector2(-n25.y, n25.x).dot(t25) > 0.0 else -1.0
+					_inject_touch(0, Vector2(180, 500), true)
+					_inject_drag(0, Vector2(180.0 + 90.0 * sx25, 532.0), Vector2(90.0 * sx25, 32.0))
+					Input.action_press("run")
+					_sa_any_min = 999.0
+					_solid_phys0 = phys_frames
+					_sl_goto(26)
+		26:  # ALL corner run: 75 frames strafing along the wall, hugging
+			# it, past the corner. Camera + body checked every frame.
+			var bi26: int = _sa_list[_sa_i]
+			var pc26: Vector3 = player.global_position + Vector3(0.0, 0.9, 0.0)
+			_sa_any_min = minf(_sa_any_min, _sa_nearest(pc26).x)
+			_sa_cam_check("corner")
+			if phys_frames - _solid_phys0 >= 75:
+				_inject_touch(0, Vector2(180, 500), false)
+				Input.action_release("run")
+				_sa_corner_runs += 1
+				if _sa_any_min < SA_BODY_LEAK:
+					_sa_corner_leaks += 1
+					_sa_body_leak("corner%d" % _sa_side, bi26, "min_clear_any=%.2f m player=%s" % [
+						_sa_any_min, str(player.global_position)])
+				_sa_next_side()
+				if _sa_side == 0 and _sa_i % 25 == 0:
+					print("SOLID ALL corner progress %d/%d runs=%d skipped=%d leaks=%d cam_inside=%d cam_near=%d" % [
+						_sa_i, _sa_list.size(), _sa_corner_runs, _sa_corner_skipped, _sa_leaks,
+						_sa_cam_inside, _sa_cam_near])
+				_sl_goto(25)
+		27:  # ALL summary, then the original draw-count stage 15.
+			if not _solid_entered:
+				_solid_entered = true
+				var unproven := 0
+				var solid_n := 0
+				var nested := 0
+				for bi27 in _sa_list:
+					if _sa_leaked.has(bi27):
+						continue
+					if _sa_proven.has(bi27):
+						solid_n += 1
+						continue
+					# A footprint lying wholly inside another building's
+					# footprint cannot be reached at all: it is sealed
+					# inside a solid box (2 OSM buildings are like that).
+					var outer := ""
+					for bj in _sa_boxes.size():
+						if bj == bi27 or bool(_sa_boxes[bj]["spire"]):
+							continue
+						var inside_all := true
+						for pc in _sa_boxes[bi27]["poly"]:
+							if _sa_sd(pc, _sa_boxes[bj]["poly"]) > 0.05:
+								inside_all = false
+								break
+						if inside_all:
+							outer = str(_sa_boxes[bj]["name"])
+							break
+					if outer != "":
+						nested += 1
+						solid_n += 1
+						print("SOLID ALL nested %s lies wholly inside %s (sealed, unreachable)" % [
+							str(_sa_boxes[bi27]["name"]), outer])
+					else:
+						unproven += 1
+						print("SOLID ALL unproven (no walk or car reached its wall) %s" % [str(_sa_boxes[bi27]["name"])])
+				_sl_check("solid_all_walk", _sa_walk_leaks == 0,
+					"sides_walked=%d reached_wall=%d enclosed_sides=%d leaks=%d" % [
+						_sa_walk_runs, _sa_walk_reached, _sa_enclosed, _sa_walk_leaks])
+				_sl_check("solid_all_car", _sa_car_leaks == 0,
+					"driven=%d reached_wall=%d no_clear_approach=%d leaks=%d" % [
+						_sa_car_runs, _sa_car_reached, _sa_car_none, _sa_car_leaks])
+				_sl_check("solid_all_corner_body", _sa_corner_leaks == 0,
+					"corner_runs=%d leaks=%d" % [_sa_corner_runs, _sa_corner_leaks])
+				_sl_check("solid_all_camera", _sa_cam_inside == 0 and _sa_cam_near == 0,
+					"frames=%d corner_runs=%d corners_skipped=%d camera_inside=%d camera_near(<%.2f m)=%d min_clear=%.2f m worst=[%s]" % [
+						_sa_cam_frames, _sa_corner_runs, _sa_corner_skipped, _sa_cam_inside,
+						SA_CAM_NEAR, _sa_cam_near, _sa_cam_min, _sa_cam_worst])
+				_sl_check("solid_all_buildings", _sa_leaked.is_empty() and unproven == 0,
+					"%d/%d buildings solid (reached + no leak, incl. %d nested), leakers=%d, unproven=%d" % [
+						solid_n, _sa_list.size(), nested, _sa_leaked.size(), unproven])
+			if _solid_stage_time >= 0.3:
+				_sl_goto(15)
 		15:  # Draw counts at the wall-night vantage, then done.
 			if not _solid_entered:
 				_solid_entered = true
