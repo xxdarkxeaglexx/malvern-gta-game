@@ -42,6 +42,11 @@ const CAM_PITCH_MAX := 0.21     # rad (+12 deg), camera low, looking up
 # box) ended up inside the wall. The sweep keeps the camera at least
 # this far from every collision surface (tile 0.12 m + near plane).
 const CAM_SPRING_RADIUS := 0.3
+# View-distance chunk: every chase camera stops drawing at this range
+# (Godot's default far plane is 4000 m, so most of the 5 km town was
+# drawn every frame). The thicker distance fog (main.gd, day_night.gd)
+# hides the cut-off.
+const CAM_FAR := 700.0
 const INTERACT_RANGE := 3.5   # m, max distance to enter the car
 const EXIT_SIDE_OFFSET := 2.0  # m, player placed this far to the car's side
 const EXIT_FRONT_OFFSET := 3.0  # m, fallback in front of / behind the car
@@ -240,6 +245,7 @@ func _build_camera() -> void:
 	_player_cam = Camera3D.new()
 	_player_cam.name = "ChaseCamera"
 	_player_cam.fov = 65.0
+	_player_cam.far = CAM_FAR
 	_cam_arm.add_child(_player_cam)
 	_cam_yaw = rotation.y
 	harden_camera_arm(_cam_arm, [self])
@@ -582,6 +588,10 @@ func enter_car(car: CharacterBody3D) -> bool:
 	# here, so the car files themselves stay untouched.
 	harden_camera_arm(car.get_node_or_null("CameraArm") as SpringArm3D, [car, self])
 	_car_cam = car.get_node_or_null("CameraArm/ChaseCamera") as Camera3D
+	# View-distance chunk: every car's chase camera (main, carjacked,
+	# mission and police cars) gets the same 700 m far plane here.
+	if _car_cam != null:
+		_car_cam.far = CAM_FAR
 	if _car_cam != null:
 		_car_cam.make_current()
 	entered_car.emit(car)

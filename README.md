@@ -152,6 +152,36 @@ stays ON; no collision/input code touched.
   renders at ~7 FPS and prove nothing about the phone), whether the
   terrain/sidewalks/trees read better, day vs night feel.
 
+## Camera-clip chunk (2026-11-28, NOT live until Phoenix verifies)
+Shane's report "walks through buildings" was the CHASE CAMERA, measured
+headless in Godot 4.3 on every building before any fix:
+- The camera arms were thin rays. A hit parks the camera ON the wall
+  face (`SpringArm3D.margin` does nothing on the ray path), so the near
+  plane and the KayKit tiles (0.12 m proud) sat inside the wall. On-foot
+  camera aimed at the building side of every wall/corner: 11,007 of
+  77,568 camera spots inside a collision box, 50,746 within 0.2 m.
+- 83 of 211 collision boxes had a bottom corner > 0.3 m above the
+  terrain (up to 4.2 m) — the camera slid under them.
+- The big concave trimesh made the physics sweep miss walls (GJK on huge
+  triangles / a 183 x 236 m box).
+Fix (no gameplay, police, mission or input code touched):
+- `player.gd`: every chase-camera arm (on foot + any car, set on
+  `enter_car`, so carjacked / mission / police cars too) sweeps a
+  0.3 m sphere and ignores the player + the driven car. The radius must
+  stay below the 0.35 m player capsule: a sphere that starts overlapping
+  a wall makes Godot 4.3's sweep return "no hit" (camera at full length).
+- `main.gd` `_build_buildings()`: the same 211 boxes become convex
+  shapes (big footprints cut into <= 24 m pieces that overlap 3 m — butt
+  joints let the player sink 0.45 m into a seam), 202 ground boxes get
+  an 8 m foundation pushed into the ground, 9 roof spires untouched.
+  759 convex pieces, one body, layer 513 as before, ~27 ms at load
+  (desktop). Draw calls unchanged (collision is never drawn).
+- `--solid` probe extended (stages 20-27): every building (202 OSM +
+  7 gas-station stores) walked into at RUN speed from every open side,
+  driven into once, every corner run past with the camera on the
+  building side; camera checked every frame. Run fast with
+  `--fixed-fps 60` (~6 min here); real time not measured (estimate 40+ min).
+
 ## Controls
 
 - **Desktop:** `WASD` / arrows to walk (Shift = run) or drive (`W` gas,

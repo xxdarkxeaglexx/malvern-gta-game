@@ -38,6 +38,21 @@ const SPAWN_YAW := 0.61  # rad; facing NNW up South Main St
 # the 211 boxes had a corner more than 0.3 m above the terrain, up to
 # 4.2 m). Roof spires (small boxes sitting on a roof) keep their bottom.
 const BUILDING_FOUNDATION_DROP := 8.0  # m
+# FPS chunk (distance detail): cars and sign text stop drawing where
+# the phone could not show them anyway (fog is ~25-60% by then, a tyre
+# is a few pixels). Up close nothing changes. Measured at Main St day:
+# cars alone were ~116 of ~200 draw calls (body + 4 wheel meshes each).
+const LOD_CAR_WHEEL_FAR := 70.0   # m: wheels, the 4 extra draws per car
+const LOD_CAR_FAR := 250.0        # m: car body, details, lamps
+const LOD_SIGN_TEXT_FAR := 90.0   # m: fake shop-sign lettering (Label3D)
+# FPS chunk (world tiles): the terrain and road meshes (each one mesh
+# covering all 5 km, so always drawn whole) are cut at load into tiles
+# this big, so the 700 m view distance and the camera's view cone skip
+# the tiles you cannot see. Same triangles, same materials, same look.
+# Measured: 400 m tiles cut more triangles but added ~40 draw calls;
+# also tiling groundwork + buildings cost +11 draws and 3x the load
+# time for -26k more triangles, so those keep their existing chunks.
+const WORLD_TILE := 700.0  # m
 const BUILDING_SPIRE_MAX_RADIUS := 4.0  # m, corner-to-centre, spire test
 const BUILDING_SPIRE_MIN_LIFT := 2.0  # m above the ground = sits on a roof
 # Big footprints are cut into pieces no longer than this per side (same
@@ -71,6 +86,7 @@ var weapons: Node3D = null
 var pickups: Node = null
 var police: Node3D = null
 var pcars: Node3D = null
+var heli: Node3D = null  # helicopter chunk: police_heli.gd (eyes only, 4-5 stars)
 var pedestrians: PedestrianManager
 var day_night: Node = null
 var streetlights: Node3D = null
@@ -123,6 +139,20 @@ var _prog_max_speed := 0.0  # fastest car speed seen (stage 14)
 # radio.gd extends Node — it must be typed Node.
 var radio: Node = null
 var radio_probe := false  # --radio probe (this chunk)
+var heli_probe := false  # --heli probe (helicopter chunk)
+var _heli_stage := 0
+var _heli_stage_time := 0.0
+var _heli_entered := false
+var _heli_last_frame := -1
+var _heli_failures := 0
+var _heli_phys0 := 0
+var _heli_max_inst := 0
+var _heli_seen_frames := 0
+var _heli_frames := 0
+var _heli_wanted0 := 0
+var _heli_pos0 := Vector3.ZERO
+var _heli_spawn0 := 0
+const MIN_HELI_CLEAR := 20.0  # m, the helicopter floor the --heli probe checks
 var _rad_stage := 0
 var _rad_stage_time := 0.0
 var _rad_failures := 0
@@ -428,6 +458,7 @@ var _controls_arm1 := 0.0
 var _mouse_look_dragging := false
 var frames := 0
 var phys_frames := 0
+var _lod_frame := 0  # FPS chunk: frames since the last distance-detail pass
 # Camera-clip chunk: one entry per building collision box (corners in
 # x/z, original bottom + roof y, spire flag). Filled at load, read by
 # the --solid probe; never touched per frame.
@@ -486,6 +517,7 @@ func _ready() -> void:
 	copshoot = "--copshoot" in OS.get_cmdline_user_args()
 	progression_probe = "--progression" in OS.get_cmdline_user_args()
 	radio_probe = "--radio" in OS.get_cmdline_user_args()
+	heli_probe = "--heli" in OS.get_cmdline_user_args()
 	# Settings load first: the sticks/camera/buttons are tuned from them.
 	settings = SettingsManager.new()
 	settings.changed.connect(_on_settings_changed)
@@ -506,6 +538,8 @@ func _ready() -> void:
 	_build_menu()
 	_apply_settings()
 	_build_radio()  # radio chunk: after _apply_settings — the Music bus must exist first
+	_split_world_meshes()  # FPS chunk: world tiles (terrain + roads)
+	_apply_distance_lod()  # FPS chunk: after every car and sign exists
 	var spawn_h: float = sample_height(SPAWN_POS.x, SPAWN_POS.z)
 	print("SMOKE READY heightmap=%s spawn_terrain_h=%.2f player_pos=%s car_pos=%s input_run=%s input_interact=%s" % [
 		str(height_img.get_size()) if height_img != null else "MISSING",
@@ -516,7 +550,7 @@ func _ready() -> void:
 	# / --missions-render / --police / --police-render / --driveby /
 	# --carjack probes boot straight into play, exactly as before —
 	# the menu must not touch them.
-	var boot_to_menu := menu_probe or (not smoke and not controls and not artpass and not missions_probe and not missions_render and not police_probe and not police_render and not driveby and not carjack and not carsgfx and not solid and not traffic_probe and not copshoot and not progression_probe and not radio_probe)
+	var boot_to_menu := menu_probe or (not smoke and not controls and not artpass and not missions_probe and not missions_render and not police_probe and not police_render and not driveby and not carjack and not carsgfx and not solid and not traffic_probe and not copshoot and not progression_probe and not radio_probe and not heli_probe)
 	if boot_to_menu:
 		_ui_state = "menu"
 		get_tree().paused = true
@@ -527,6 +561,12 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	# FPS chunk: cars made later (mission cars) get the same distance
+	# detail. The pass skips everything it already did, so it is cheap.
+	_lod_frame += 1
+	if _lod_frame >= 120:
+		_lod_frame = 0
+		_apply_distance_lod()
 	frames += 1
 	_fps_count += 1
 	_fps_time += delta
@@ -676,6 +716,8 @@ func _process(delta: float) -> void:
 		_progression_step(delta)
 	if radio_probe and not get_tree().paused:
 		_radio_step(delta)
+	if heli_probe and not get_tree().paused:
+		_heli_step(delta)
 	if missions_render and not get_tree().paused:
 		_missions_render_step(delta)
 	if police_probe and not get_tree().paused:
@@ -698,10 +740,22 @@ func _physics_process(delta: float) -> void:
 			dc.touch_gas = _gas_down
 			dc.touch_brake = _brake_down
 	# Wanted decays only while no officer is actively chasing.
+	# Helicopter chunk: fly / follow / leave first, so its spotlight
+	# counts this frame. While the ground circle is on the player they
+	# are SEEN: no 25 s decay and no LOSING THEM cooldown (both reset,
+	# exactly like an officer seeing them).
+	var heli_sees := false
+	if heli != null and gs != null and player != null:
+		heli.step(delta, gs.wanted, player.global_position, _wasted)
+		heli_sees = heli.sees_player()
+		if hud != null and hud.has_method("set_heli_warning"):
+			hud.set_heli_warning(heli.is_hunting())
 	if gs != null and police != null:
 		var hidden := true
 		if police.has_method("get_officer_states"):
 			hidden = not ("CHASE" in police.get_officer_states())
+		if heli_sees:
+			hidden = false
 		gs.decay_wanted(delta, hidden)
 	# Police chunk — COOLDOWN (lose the heat): break line of sight from
 	# ALL police (foot officers AND police cars) for COOLDOWN_SECONDS
@@ -719,6 +773,7 @@ func _physics_process(delta: float) -> void:
 				seen = seen or bool(police.any_sees_player())
 			if pcars.has_method("any_sees_player"):
 				seen = seen or bool(pcars.any_sees_player())
+			seen = seen or heli_sees  # helicopter chunk: the spotlight sees you
 			if seen:
 				_cooldown_timer = 0.0
 			else:
@@ -1213,7 +1268,7 @@ func _build_environment() -> void:
 	_env.fog_enabled = true
 	_env.fog_light_color = Color(0.50, 0.56, 0.60)
 	_env.fog_light_energy = 1.0
-	_env.fog_density = 0.0012
+	_env.fog_density = 0.0040  # view-distance chunk: was 0.0012; ~94% fog at the 700 m far plane
 	_env.fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = _env
@@ -1435,6 +1490,180 @@ func _build_buildings() -> void:
 	print("Buildings KayKit: collision_meshes=%d" % count)
 
 
+## FPS chunk: cut the terrain and road meshes into WORLD_TILE tiles.
+## Before this, the roads (one 47k-triangle mesh) and the terrain (one
+## 33k mesh) were drawn whole every frame, wherever the camera looked.
+## Load-time only (~0.1 s here); never per frame.
+func _split_world_meshes() -> void:
+	var t0 := Time.get_ticks_usec()
+	var before := 0
+	var after := 0
+	var targets: Array[MeshInstance3D] = []
+	var terrain_mi := get_node_or_null("Terrain") as MeshInstance3D
+	if terrain_mi != null:
+		targets.append(terrain_mi)
+	for nm in ["Roads"]:
+		var root := get_node_or_null(nm)
+		if root != null:
+			for mi in _all_mesh_instances(root):
+				if mi.mesh != null and mi.is_visible_in_tree():
+					targets.append(mi)
+	for mi in targets:
+		before += 1
+		after += _split_by_grid(mi, WORLD_TILE)
+	print("World tiles: meshes %d -> %d tiles (%.0f m) in %.0f ms" % [
+		before, after, WORLD_TILE, float(Time.get_ticks_usec() - t0) / 1000.0])
+
+
+## Replace one MeshInstance3D by one MeshInstance3D per grid tile its
+## triangles fall in (by triangle centre, world x/z). Every vertex
+## attribute the meshes here use is kept (position, normal, tangent,
+## colour, UV, UV2) and each surface keeps its material. Returns the
+## number of tiles made (1 = left as it was).
+func _split_by_grid(mi: MeshInstance3D, cell: float) -> int:
+	var mesh := mi.mesh as ArrayMesh
+	if mesh == null:
+		return 1
+	var xf: Transform3D = mi.global_transform
+	var parent: Node = mi.get_parent()
+	# Per tile key -> one ArrayMesh with one surface per source surface.
+	var tiles := {}
+	for si in mesh.get_surface_count():
+		var arr: Array = mesh.surface_get_arrays(si)
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		var ntri: int = (idx.size() if not idx.is_empty() else verts.size()) / 3
+		# Bucket triangles by tile.
+		var buckets := {}
+		for t in ntri:
+			var a: int = idx[t * 3] if not idx.is_empty() else t * 3
+			var b: int = idx[t * 3 + 1] if not idx.is_empty() else t * 3 + 1
+			var c: int = idx[t * 3 + 2] if not idx.is_empty() else t * 3 + 2
+			var ctr: Vector3 = xf * ((verts[a] + verts[b] + verts[c]) / 3.0)
+			var key := Vector2i(floori(ctr.x / cell), floori(ctr.z / cell))
+			if not buckets.has(key):
+				buckets[key] = PackedInt32Array()
+			var bl: PackedInt32Array = buckets[key]
+			bl.append(a)
+			bl.append(b)
+			bl.append(c)
+			buckets[key] = bl
+		var normals: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] if arr[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+		var tangents: PackedFloat32Array = arr[Mesh.ARRAY_TANGENT] if arr[Mesh.ARRAY_TANGENT] != null else PackedFloat32Array()
+		var colors: PackedColorArray = arr[Mesh.ARRAY_COLOR] if arr[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+		var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] if arr[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+		var uv2s: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV2] if arr[Mesh.ARRAY_TEX_UV2] != null else PackedVector2Array()
+		var remap := PackedInt32Array()
+		remap.resize(verts.size())
+		remap.fill(-1)
+		var mat: Material = mesh.surface_get_material(si)
+		for key in buckets:
+			var src: PackedInt32Array = buckets[key]
+			var nv := PackedVector3Array()
+			var nn := PackedVector3Array()
+			var nt := PackedFloat32Array()
+			var nc := PackedColorArray()
+			var nu := PackedVector2Array()
+			var nu2 := PackedVector2Array()
+			var ni := PackedInt32Array()
+			ni.resize(src.size())
+			var used := PackedInt32Array()
+			for k in src.size():
+				var o: int = src[k]
+				var m: int = remap[o]
+				if m < 0:
+					m = nv.size()
+					remap[o] = m
+					used.append(o)
+					nv.append(verts[o])
+					if not normals.is_empty():
+						nn.append(normals[o])
+					if not tangents.is_empty():
+						nt.append(tangents[o * 4])
+						nt.append(tangents[o * 4 + 1])
+						nt.append(tangents[o * 4 + 2])
+						nt.append(tangents[o * 4 + 3])
+					if not colors.is_empty():
+						nc.append(colors[o])
+					if not uvs.is_empty():
+						nu.append(uvs[o])
+					if not uv2s.is_empty():
+						nu2.append(uv2s[o])
+				ni[k] = m
+			for o in used:
+				remap[o] = -1
+			var out := []
+			out.resize(Mesh.ARRAY_MAX)
+			out[Mesh.ARRAY_VERTEX] = nv
+			if not nn.is_empty():
+				out[Mesh.ARRAY_NORMAL] = nn
+			if not nt.is_empty():
+				out[Mesh.ARRAY_TANGENT] = nt
+			if not nc.is_empty():
+				out[Mesh.ARRAY_COLOR] = nc
+			if not nu.is_empty():
+				out[Mesh.ARRAY_TEX_UV] = nu
+			if not nu2.is_empty():
+				out[Mesh.ARRAY_TEX_UV2] = nu2
+			out[Mesh.ARRAY_INDEX] = ni
+			if not tiles.has(key):
+				tiles[key] = ArrayMesh.new()
+			var tm: ArrayMesh = tiles[key]
+			tm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, out)
+			if mat != null:
+				tm.surface_set_material(tm.get_surface_count() - 1, mat)
+	if tiles.size() <= 1:
+		return 1
+	for key in tiles:
+		var tmi := MeshInstance3D.new()
+		tmi.name = "%s_t%d_%d" % [String(mi.name), key.x, key.y]
+		tmi.mesh = tiles[key]
+		tmi.transform = mi.transform
+		tmi.material_override = mi.material_override
+		tmi.cast_shadow = mi.cast_shadow
+		parent.add_child(tmi)
+	parent.remove_child(mi)
+	mi.queue_free()
+	return tiles.size()
+
+
+## FPS chunk: distance detail ranges (GeometryInstance3D
+## visibility_range_end — the renderer skips the mesh past that
+## distance from the camera; no new meshes, no new draws). Cars: the
+## 4 wheel meshes stop at LOD_CAR_WHEEL_FAR, the rest of the car at
+## LOD_CAR_FAR. Fake shop-sign lettering stops at LOD_SIGN_TEXT_FAR
+## (the coloured sign board itself stays). Idempotent: each node is
+## tagged once, so the periodic re-pass only touches new cars.
+func _apply_distance_lod() -> void:
+	var roots: Array[Node] = []
+	for n in get_tree().get_nodes_in_group("cars"):
+		roots.append(n)
+	if traffic != null:
+		for c in traffic.get_children():
+			if c is CharacterBody3D and not roots.has(c):
+				roots.append(c)
+	for r in roots:
+		if r.has_meta("lod_done"):
+			continue
+		r.set_meta("lod_done", true)
+		var stack: Array[Node] = [r]
+		while not stack.is_empty():
+			var n: Node = stack.pop_back()
+			for ch in n.get_children():
+				stack.append(ch)
+			if n is GeometryInstance3D:
+				var g := n as GeometryInstance3D
+				var wheel: bool = "wheel" in String(g.name).to_lower() \
+					or (g.get_parent() != null and String(g.get_parent().name).begins_with("WheelPivot"))
+				g.visibility_range_end = LOD_CAR_WHEEL_FAR if wheel else LOD_CAR_FAR
+	var signs := get_node_or_null("FakeSigns")
+	if signs != null and not signs.has_meta("lod_done"):
+		signs.set_meta("lod_done", true)
+		for ch in signs.get_children():
+			if ch is Label3D:
+				(ch as Label3D).visibility_range_end = LOD_SIGN_TEXT_FAR
+
+
 ## Camera-clip chunk: one StaticBody3D with one ConvexPolygonShape3D per
 ## building box of the collision mesh (no extra nodes: shapes go on
 ## shape owners). Load-time only — never runs per frame.
@@ -1632,6 +1861,7 @@ func _build_car() -> void:
 	car_cam = Camera3D.new()
 	car_cam.name = "ChaseCamera"
 	car_cam.fov = 65.0
+	car_cam.far = 700.0  # view-distance chunk: same as player.gd CAM_FAR; fog hides the cut
 	arm.add_child(car_cam)
 	print("Car parked at %s yaw=%.2f terrain_h=%.2f" % [
 		str(car.position), SPAWN_YAW, spawn_y])
@@ -2150,6 +2380,12 @@ func _build_gameplay() -> void:
 	pcars.set_police_manager(police)  # police chunk: roadblock officers
 	add_child(pcars)
 	pcars.set_wanted(0)
+
+	# Helicopter chunk: one manager node, 0 draws until wanted crosses 4.
+	heli = load("res://police_heli.gd").new()
+	heli.name = "PoliceHeli"
+	heli.setup(self)
+	add_child(heli)
 
 	# Crowd: 12 pedestrians on the real OSM sidewalks (routes + spawn
 	# boxes from assets/pedestrian_routes.json, built by the generator
@@ -6428,6 +6664,226 @@ func _rad_resume_after_quit() -> void:
 	# real path back.
 	start_game()
 	_rad_menu_resumed = true
+
+
+# ---------------------------------------------------------------- helicopter probe (--heli)
+## --heli probe (helicopter chunk). Police are parked far away and
+## told to stand down every frame, so only the helicopter can "see"
+## the player. Steps: none at 3 stars; spawn at 4; arrive + follow on
+## foot and in a car; the spotlight blocks the decay for 30 s; no
+## second helicopter at 5; it leaves below 4 and the decay resumes;
+## spawn again on a 3 -> 5 jump; gone the frame wanted hits 0.
+## Altitude (>= 20 m over the terrain) and the 1-helicopter cap are
+## checked every frame. Draw cost printed with the helicopter up/down.
+
+func _hp_goto(stage: int) -> void:
+	_heli_stage = stage
+	_heli_stage_time = 0.0
+	_heli_entered = false
+
+
+func _hp_check(tag: String, ok: bool, detail: String) -> void:
+	if not ok:
+		_heli_failures += 1
+	print("PROOF %s %s %s" % [tag, detail, "PASS" if ok else "FAIL"])
+
+
+func _hp_park_police() -> void:
+	if police != null:
+		police.set_player_dead(true)
+		var n: int = police.get_officer_states().size()
+		for i in n:
+			police.debug_place_officer(i, Vector3(1500.0 + float(i) * 6.0, 0.0, 1500.0))
+	if pcars != null:
+		for i in 8:
+			pcars.debug_hold_car(i, Vector3(1550.0 + float(i) * 12.0, 0.0, 1560.0), 0.0)
+
+
+func _hp_flat_dist() -> float:
+	var hp: Vector3 = heli.debug_position()
+	if hp == Vector3.INF:
+		return INF
+	return Vector2(hp.x - player.global_position.x, hp.z - player.global_position.z).length()
+
+
+func _hp_draws() -> Vector2i:
+	return Vector2i(
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))
+
+
+func _heli_step(delta: float) -> void:
+	var f := Engine.get_process_frames()
+	if f == _heli_last_frame:
+		return
+	_heli_last_frame = f
+	_heli_stage_time += delta
+	if heli == null or gs == null or player == null:
+		print("HELI PROOF abort: no heli/gs/player")
+		get_tree().quit()
+		return
+	_hp_park_police()
+	_heli_max_inst = maxi(_heli_max_inst, int(heli.debug_instances()))
+	match _heli_stage:
+		0:  # settle, day, no heat
+			if not _heli_entered:
+				_heli_entered = true
+				if day_night != null:
+					day_night.set_time_of_day(10.0)
+					day_night.set_paused(true)
+				if traffic != null:
+					traffic.debug_park_all()
+				gs.clear_wanted("heli probe")
+				_m_teleport_player(SPAWN_POS.x, SPAWN_POS.z)
+				player.orbit_camera(wrapf(PI - player.debug_cam_yaw(), -PI, PI), 0.0)
+			if _heli_stage_time >= 1.0:
+				_hp_goto(1)
+		1:  # 3 stars: no helicopter
+			if not _heli_entered:
+				_heli_entered = true
+				gs.set_wanted(3)
+			if _heli_stage_time >= 0.5:
+				_hp_check("heli_none_at_3", not heli.is_up() and heli.spawn_count == 0,
+					"wanted=%d up=%s spawned=%d" % [gs.wanted, str(heli.is_up()), heli.spawn_count])
+				_hp_goto(2)
+		2:  # 3 -> 4: exactly one spawns, ~80 m out
+			if not _heli_entered:
+				_heli_entered = true
+				gs.add_wanted(1, "heli probe")
+				_heli_phys0 = phys_frames
+			if phys_frames - _heli_phys0 >= 3:
+				var d2 := _hp_flat_dist()
+				_hp_check("heli_spawn_at_4", heli.is_up() and heli.spawn_count == 1 and d2 > 60.0 and d2 < 100.0,
+					"wanted=%d up=%s spawned=%d flat_dist=%.1f m state=%s" % [
+						gs.wanted, str(heli.is_up()), heli.spawn_count, d2, heli.debug_state_name()])
+				_hp_goto(3)
+		3:  # arrives over the player (FOLLOW) within 15 s; HUD warning on
+			if heli.debug_state_name() == "FOLLOW" and _heli_stage_time >= 2.0 or _heli_stage_time >= 15.0:
+				var d3 := _hp_flat_dist()
+				var hp3: Vector3 = heli.debug_position()
+				var alt3: float = hp3.y - sample_height(player.global_position.x, player.global_position.z)
+				_hp_check("heli_arrives", heli.debug_state_name() == "FOLLOW" and d3 <= 20.0,
+					"after=%.1f s flat_dist=%.1f m height_over_player=%.1f m state=%s" % [
+						_heli_stage_time, d3, alt3, heli.debug_state_name()])
+				_hp_check("heli_hud_warning", hud != null and hud.is_heli_warning_visible(), "visible=%s" % [
+					str(hud != null and hud.is_heli_warning_visible())])
+				var dr: Vector2i = _hp_draws()
+				print("HELI draws_heli_up=%d prims=%d" % [dr.x, dr.y])
+				_hp_goto(4)
+		4:  # follow on foot: run 8 s, stop, 5 s to catch up
+			if not _heli_entered:
+				_heli_entered = true
+				_heli_pos0 = player.global_position
+				player.test_move_vector = Vector2(0.0, 1.0)
+				player.touch_run = true
+				_heli_phys0 = phys_frames
+			if phys_frames - _heli_phys0 == 480:
+				player.test_move_vector = Vector2.ZERO
+				player.touch_run = false
+			if phys_frames - _heli_phys0 >= 780:
+				var moved4 := _heli_pos0.distance_to(player.global_position)
+				var d4 := _hp_flat_dist()
+				_hp_check("heli_follow_foot", d4 <= 20.0 and moved4 > 20.0,
+					"player_moved=%.1f m flat_dist=%.1f m state=%s" % [moved4, d4, heli.debug_state_name()])
+				_hp_goto(5)
+		5:  # follow in a car: auto-drive 5 s, stop, 6 s to catch up
+			if not _heli_entered:
+				_heli_entered = true
+				var cp5: Vector3 = car.global_position
+				_m_teleport_player(cp5.x + 2.0, cp5.z)
+				player.enter_car(car)
+				var sy: float = sample_height(SPAWN_POS.x, SPAWN_POS.z)
+				car.respawn(Vector3(SPAWN_POS.x, sy + 0.5, SPAWN_POS.z), SPAWN_YAW)
+				car.set_physics_process(true)
+				car.auto_drive = true
+				_heli_pos0 = car.global_position
+				_heli_phys0 = phys_frames
+			if phys_frames - _heli_phys0 == 300:
+				car.auto_drive = false
+				car.respawn(car.global_position, car.rotation.y)  # stop dead
+			if phys_frames - _heli_phys0 >= 660:
+				var moved5 := _heli_pos0.distance_to(car.global_position)
+				var d5 := _hp_flat_dist()
+				_hp_check("heli_follow_car", d5 <= 25.0 and moved5 > 20.0 and player.is_in_car,
+					"car_moved=%.1f m flat_dist=%.1f m in_car=%s state=%s" % [
+						moved5, d5, str(player.is_in_car), heli.debug_state_name()])
+				car.set_physics_process(true)
+				var exited5: bool = player.exit_car()
+				print("HELI exit_car=%s" % [str(exited5)])
+				_hp_goto(6)
+		6:  # spotlight blocks the decay: stand 30 s at 4 stars
+			if not _heli_entered:
+				# Start the clock once the circle is on the player (it
+				# may still be sliding over after the car stage).
+				if not heli.sees_player() and _heli_stage_time < 15.0:
+					return
+				_heli_entered = true
+				_heli_wanted0 = gs.wanted
+				_heli_seen_frames = 0
+				_heli_frames = 0
+				_heli_phys0 = phys_frames
+			_heli_frames += 1
+			if heli.sees_player():
+				_heli_seen_frames += 1
+			if gs.wanted < _heli_wanted0 or phys_frames - _heli_phys0 >= 1800:
+				var frac: float = float(_heli_seen_frames) / float(maxi(_heli_frames, 1))
+				_hp_check("heli_spotlight_blocks_decay", gs.wanted == _heli_wanted0 and frac >= 0.9,
+					"held %.1f s wanted %d -> %d spotlight_on_player=%.0f%% (cooldown alone drops a star every %.0f s)" % [
+						float(phys_frames - _heli_phys0) / 60.0, _heli_wanted0, gs.wanted, frac * 100.0, COOLDOWN_SECONDS])
+				_hp_goto(7)
+		7:  # 5 stars: still ONE helicopter
+			if not _heli_entered:
+				_heli_entered = true
+				gs.add_wanted(1, "heli probe")
+			if _heli_stage_time >= 2.0:
+				_hp_check("heli_no_second_at_5", heli.spawn_count == 1 and int(heli.debug_instances()) == 1,
+					"wanted=%d spawned=%d instances=%d" % [gs.wanted, heli.spawn_count, int(heli.debug_instances())])
+				_hp_goto(8)
+		8:  # below 4: leaves at once, spotlight off, freed; decay resumes
+			if not _heli_entered:
+				_heli_entered = true
+				gs.set_wanted(3)
+				_heli_phys0 = phys_frames
+				_heli_wanted0 = 3
+			if phys_frames - _heli_phys0 == 2:
+				_hp_check("heli_leaves_below_4", heli.debug_state_name() == "LEAVE" and not heli.sees_player()
+					and not hud.is_heli_warning_visible(),
+					"state=%s sees=%s hud=%s" % [heli.debug_state_name(), str(heli.sees_player()),
+						str(hud.is_heli_warning_visible())])
+			if phys_frames - _heli_phys0 >= 2 and (not heli.is_up() and gs.wanted < 3 or phys_frames - _heli_phys0 >= 1200):
+				_hp_check("heli_freed_after_leaving", not heli.is_up() and int(heli.debug_instances()) == 0,
+					"up=%s instances=%d after=%.1f s" % [str(heli.is_up()), int(heli.debug_instances()),
+						float(phys_frames - _heli_phys0) / 60.0])
+				_hp_check("heli_decay_resumes", gs.wanted < 3, "wanted 3 -> %d in %.1f s" % [
+					gs.wanted, float(phys_frames - _heli_phys0) / 60.0])
+				_hp_goto(9)
+		9:  # a 3 -> 5 jump spawns again; wanted 0 frees it at once
+			if not _heli_entered:
+				_heli_entered = true
+				gs.set_wanted(3)
+				_heli_spawn0 = heli.spawn_count
+				gs.add_wanted(2, "heli probe")  # 3 -> 5 in one crime
+				_heli_phys0 = phys_frames
+			if phys_frames - _heli_phys0 == 3:
+				_hp_check("heli_spawn_at_5_jump", heli.is_up() and heli.spawn_count == _heli_spawn0 + 1,
+					"wanted=%d spawned=%d up=%s" % [gs.wanted, heli.spawn_count, str(heli.is_up())])
+			if phys_frames - _heli_phys0 == 600:
+				var dr9: Vector2i = _hp_draws()
+				print("HELI draws_heli_up=%d prims=%d (state=%s)" % [dr9.x, dr9.y, heli.debug_state_name()])
+				gs.clear_wanted("heli probe")
+			if phys_frames - _heli_phys0 == 602:
+				_hp_check("heli_gone_at_0", not heli.is_up() and gs.wanted == 0,
+					"wanted=%d up=%s" % [gs.wanted, str(heli.is_up())])
+			if phys_frames - _heli_phys0 == 640:
+				var dr10: Vector2i = _hp_draws()
+				print("HELI draws_heli_gone=%d prims=%d" % [dr10.x, dr10.y])
+				_hp_goto(10)
+		10:  # every-frame checks, then done
+			_hp_check("heli_altitude", heli.min_clearance_seen >= MIN_HELI_CLEAR - 0.01,
+				"lowest height over terrain while up=%.2f m (floor %.0f m)" % [heli.min_clearance_seen, MIN_HELI_CLEAR])
+			_hp_check("heli_never_two", _heli_max_inst <= 1, "max_instances=%d" % [_heli_max_inst])
+			print("HELI PROOF DONE failures=%d spawned=%d" % [_heli_failures, heli.spawn_count])
+			get_tree().quit()
 
 
 func _radio_step(delta: float) -> void:

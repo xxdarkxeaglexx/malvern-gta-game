@@ -44,6 +44,7 @@ var _money_label: Label
 var _ammo_label: Label
 var _wanted_label: Label
 var _heat_label: Label  # police chunk: "LOSING THEM... Ns" cooldown hint
+var _heli_label: Label  # helicopter chunk: big "HELICOPTER" warning
 var _heat_hint := ""
 var _fps_label: Label
 var _speed_label: Label
@@ -175,6 +176,17 @@ func set_heat_hint(text: String) -> void:
 	if _heat_label:
 		_heat_label.text = text
 		_heat_label.visible = not text.is_empty() and _wanted > 0
+
+
+## Helicopter chunk: show / hide the HELICOPTER warning.
+func set_heli_warning(on: bool) -> void:
+	if _heli_label != null and _heli_label.visible != on:
+		_heli_label.visible = on
+
+
+## Debug: is the HELICOPTER warning showing? (--heli probe)
+func is_heli_warning_visible() -> bool:
+	return _heli_label != null and _heli_label.visible
 
 
 ## Debug: the current cooldown hint text (empty when not counting).
@@ -408,6 +420,17 @@ func _build_right_box() -> void:
 	_heat_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.0))
 	_heat_label.visible = false
 	_right_box.add_child(_heat_label)
+
+	# Helicopter chunk: big red warning while the police helicopter is
+	# hunting (4-5 stars). Same 32 px as the speed text, readable at a
+	# glance. A label only — it never takes a tap.
+	_heli_label = _style_label(Label.new(), FONT_BIG)
+	_heli_label.name = "HeliWarning"
+	_heli_label.text = "HELICOPTER"
+	_heli_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_heli_label.add_theme_color_override("font_color", Color(1.0, 0.25, 0.2))
+	_heli_label.visible = false
+	_right_box.add_child(_heli_label)
 
 	_fps_label = _style_label(Label.new(), FONT_SMALL)
 	_fps_label.text = "FPS: --"
