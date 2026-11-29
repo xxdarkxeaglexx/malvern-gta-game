@@ -1,0 +1,211 @@
+{
+  "generated": "2026-11-24 (America/Chicago)",
+  "coordinate_system": {
+    "origin_utm_E": 517288.1,
+    "origin_utm_N": 3802311.35,
+    "base_elev_m": 70.11,
+    "local_x": "E - 517288.1",
+    "local_z": "-(N - 3802311.35)  (north = -Z)",
+    "local_y": "elev - 70.11",
+    "terrain_span_x_m": [
+      -2506,
+      2506
+    ],
+    "terrain_span_z_m": [
+      -2504,
+      2504
+    ]
+  },
+  "inputs": {
+    "gpkg": "malvern_osm.gpkg (EPSG:26915)",
+    "dem": "malvern_dem_3dep.tif (512x512, 9.79 m/px, elev 70.11-138.90 m)",
+    "dem_sampling": "bilinear, clamped to raster edge"
+  },
+  "buildings": {
+    "total": 202,
+    "extruded": 202,
+    "skipped": 0,
+    "skipped_reasons": {},
+    "by_class": {
+      "default": 179,
+      "residential": 11,
+      "garage": 1,
+      "civic": 6,
+      "commercial": 3,
+      "roof": 2
+    },
+    "by_height": {
+      "7.0": 179,
+      "6.0": 11,
+      "3.0": 3,
+      "8.0": 6,
+      "9.0": 3
+    },
+    "with_holes_ignored": 0,
+    "levels_present": 0,
+    "height_tag_present": 0,
+    "height_rule": "building:levels*3 m if present (0 of 202 have it); else class: residential/house/apartments 6 m, commercial/retail/office 9 m, industrial/warehouse 8 m, school/hospital/civic/church/train_station 8 m, garage 3 m, roof 3 m, default (incl. building=yes) 7 m. No 'height' tag present on any feature.",
+    "height_m": {
+      "min": 3.0,
+      "max": 9.0
+    },
+    "geometry": "flat-roof box per footprint (exterior ring only; interior holes ignored, count logged); top triangulated with mapbox-earcut (concave-safe); walls as quads; no bottom face; no bevels",
+    "material": "single material + per-building vertex colour (COLOR_0), muted brick/tan-grey base ~(0.60,0.52,0.44) with deterministic +/-0.08 hue variation by osm_id hash",
+    "output": "godot-prototype/assets/buildings.glb"
+  },
+  "roads": {
+    "total": 985,
+    "built": 985,
+    "skipped": 0,
+    "skipped_reasons": {},
+    "by_class": {
+      "residential": 352,
+      "primary": 12,
+      "service": 437,
+      "tertiary": 35,
+      "unclassified": 11,
+      "track": 5,
+      "footway": 125,
+      "path": 2,
+      "primary_link": 5,
+      "tertiary_link": 1
+    },
+    "widths_used": {
+      "6.0": 800,
+      "10.0": 17,
+      "7.0": 36,
+      "4.0": 5,
+      "2.0": 127
+    },
+    "footway_path_included": true,
+    "total_centreline_m": 210263.24941293302,
+    "densified_points": 24655,
+    "width_rule_m": {
+      "motorway/trunk": 12,
+      "primary": 10,
+      "secondary": 8,
+      "tertiary": 7,
+      "residential/unclassified/service": 6,
+      "track": 4,
+      "footway/path/cycleway": 2,
+      "pedestrian": 3,
+      "default": 6
+    },
+    "geometry": "flat ribbon following centreline, densified to ~10 m spacing (shapely segmentize), perpendicular offsets in plan, y = bilinear DEM + 0.15 m per sample; single merged indexed mesh; no markings",
+    "material": "single PBR material 'Asphalt' baseColorFactor [0.11,0.11,0.12,1], metallic 0, roughness 0.95",
+    "output": "godot-prototype/assets/roads.glb"
+  },
+  "verification": {
+    "buildings": {
+      "file_size_bytes": 231692,
+      "gltf_meshes": 1,
+      "gltf_materials": [
+        {
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "metallicFactor": 0.0,
+            "roughnessFactor": 0.9
+          },
+          "emissiveFactor": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "alphaMode": "OPAQUE",
+          "doubleSided": false,
+          "name": "MalvernBuildings"
+        }
+      ],
+      "gltf_primitives": 1,
+      "has_COLOR_0": true,
+      "vertices": 11523,
+      "triangles": 3841,
+      "bbox_min": [
+        -2199.82,
+        7.99,
+        -2504.29
+      ],
+      "bbox_max": [
+        2479.95,
+        52.83,
+        1801.51
+      ],
+      "has_nan": false,
+      "mean_face_normal_y": 0.2632
+    },
+    "roads": {
+      "file_size_bytes": 1555196,
+      "gltf_meshes": 1,
+      "gltf_materials": [
+        {
+          "pbrMetallicRoughness": {
+            "baseColorFactor": [
+              0.10980392156862745,
+              0.10980392156862745,
+              0.12156862745098039,
+              1.0
+            ],
+            "roughnessFactor": 0.95,
+            "metallicFactor": 0.0
+          },
+          "name": "Asphalt",
+          "doubleSided": false
+        }
+      ],
+      "gltf_primitives": 1,
+      "has_COLOR_0": false,
+      "vertices": 49310,
+      "triangles": 47320,
+      "bbox_min": [
+        -2508.9,
+        4.26,
+        -2504.98
+      ],
+      "bbox_max": [
+        2509.0,
+        68.3,
+        2505.1
+      ],
+      "has_nan": false,
+      "mean_face_normal_y": 0.9984
+    },
+    "spot_checks": {
+      "building_near_downtown": {
+        "distance_m_from_origin": 26.15420028822998,
+        "osm_id": 1481540128,
+        "name": null,
+        "building": "yes",
+        "height_m": 7.0,
+        "local_x": 19.5,
+        "local_z": -17.4,
+        "base_y_m": 26.28
+      },
+      "motorway_count_in_source": 0,
+      "i30_motorway_present": false,
+      "primary_roads_present": [
+        "East Page Avenue",
+        "Martin Luther King Boulevard",
+        "North Main Street",
+        "South Main Street",
+        "Stanley Street",
+        "State Highway 9",
+        "West Page Avenue"
+      ],
+      "bbox_within_pm2510_xz": true,
+      "y_within_0_70": true,
+      "no_nans": true
+    }
+  },
+  "blockers_and_notes": [
+    "NO motorway/trunk/secondary features exist in the highways layer (985 features: service 437, residential 352, footway 125, tertiary 35, primary 12, unclassified 11, track 5, primary_link 5, path 2, tertiary_link 1). I-30 (highway=motorway) is NOT in this dataset, so the I-30 diagonal spot-check FAILS by source data, not by the build. Widest roads present are primary (US 67 / US 270B, e.g. South Main St, MLK Blvd, East Page Ave). I-30 likely lies outside the 5x5 km box or was not returned by the OSM fetch; needs a wider/dedicated fetch if I-30 is required.",
+    "No building has building:levels or height tags (0 of 202), so all heights come from the class/default rule above.",
+    "Building interior holes (courtyards) are ignored: boxes are solid over the footprint. Count logged in buildings.with_holes_ignored.",
+    "Road ribbons use simple perpendicular offsets (no mitre joins); very sharp corners may slightly overlap/self-intersect. No markings, no bridges/tunnels (layer=1 bridge segments are flattened to terrain+0.15 m).",
+    "Buildings have no bottom face (never visible from above ground); roads are single-sided (normal +Y)."
+  ]
+}
