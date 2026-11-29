@@ -1488,6 +1488,10 @@ func _build_buildings() -> void:
 			count += 1
 			mi.queue_free()
 	print("Buildings KayKit: collision_meshes=%d" % count)
+	# Graphics overhaul step 1: district colours (downtown brick, east
+	# clay, north concrete, south/west pastels). Material swap only,
+	# 0 new draws. See district_look.gd.
+	load("res://district_look.gd").apply(inst)
 
 
 ## FPS chunk: cut the terrain and road meshes into WORLD_TILE tiles.
