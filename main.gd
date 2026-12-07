@@ -1303,6 +1303,14 @@ func _build_art_pass() -> void:
 	kaykit_props.name = "KayKitProps"
 	add_child(kaykit_props)
 	kaykit_props.setup(Callable(self, "sample_height"))
+	# Graphics overhaul step 2: district props (east brick pallets, kilns
+	# and smokestacks; south/west pine woods; north utility poles;
+	# downtown brick planters). Tiled, culled past 450 m. See
+	# district_props.gd.
+	var district_props = load("res://district_props.gd").new()
+	district_props.name = "DistrictProps"
+	add_child(district_props)
+	district_props.setup(Callable(self, "sample_height"))
 	# Authenticity chunk: stop signs (76, 1 draw), gas stations (7, 1 draw
 	# + 7 pole-sign labels), fake-name signs (20 bands, 1 draw + 20 labels).
 	stop_signs = load("res://stop_signs.gd").new()
