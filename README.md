@@ -152,6 +152,20 @@ stays ON; no collision/input code touched.
   renders at ~7 FPS and prove nothing about the phone), whether the
   terrain/sidewalks/trees read better, day vs night feel.
 
+## Building shading — graphics plan change 1 (2026-12-08, NOT live until Phoenix deploys)
+Early-2000s "pre-lit" look baked into the building vertex colours by
+`tools/bake_building_shading.py` (Python 3 + numpy + Pillow, free). Walls
+darken toward the ground (50% at the ground, gone by 3 m), undersides
+(eaves, awnings) darken to 60%, and walls facing a taller neighbour within
+10 m darken up to 35% more (alleys). Nothing goes below 40%. The real-time
+sun is unchanged (no new lights, shadows off). Only the COLOR_0 numbers
+inside `assets/buildings_kaykit_chunks.glb` changed: same vertices,
+triangles, nodes, material and file layout, so draw calls, triangles and
+memory are unchanged by construction. The collision mesh is untouched.
+No GDScript changed; no gameplay number changed. The script refuses to run
+twice (it tags the file); to re-tune, restore the original GLB from
+`ed692b5` first.
+
 ## Camera-clip chunk (2026-11-28, NOT live until Phoenix verifies)
 Shane's report "walks through buildings" was the CHASE CAMERA, measured
 headless in Godot 4.3 on every building before any fix:
