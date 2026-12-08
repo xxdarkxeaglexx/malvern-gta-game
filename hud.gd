@@ -19,6 +19,8 @@ extends CanvasLayer
 ##   centre-bottom (above the touch buttons)  interaction prompt
 ##   full screen  damage vignette (red ColorRect, fades out)
 ## All fonts 28-34 px, black outline on every label for phone readability.
+## Wanted level (Dec 8): the "wanted stars" are now five golden pipe icons
+## sharing one texture (res://assets/ui/meth_pipe.png), so they batch.
 
 const COMPASS_HEIGHT_PX := 44.0  # compass.gd default height (thin strip, Dec 8)
 const BAR_WIDTH := 300.0
@@ -26,6 +28,11 @@ const BAR_HEIGHT := 34.0
 const FONT_BIG := 32
 const FONT_MED := 30
 const FONT_SMALL := 28
+const PIPE_TEX: Texture2D = preload("res://assets/ui/meth_pipe.png")
+const PIPE_SIZE := 56.0  # each wanted pipe icon, px (the old stars were 34 px text)
+const PIPE_GAP := 4
+const PIPE_LIT := Color(1, 1, 1, 1)           # reached heat level: full gold
+const PIPE_DIM := Color(0.30, 0.30, 0.30, 0.55)  # not reached yet: dark ghost
 
 var _health := 100
 var _money := 0
@@ -42,7 +49,8 @@ var _health_fill: ColorRect
 var _health_label: Label
 var _money_label: Label
 var _ammo_label: Label
-var _wanted_label: Label
+var _wanted_row: HBoxContainer  # wanted level: the row of 5 golden pipes
+var _pipes: Array[TextureRect] = []
 var _heat_label: Label  # police chunk: "LOSING THEM... Ns" cooldown hint
 var _heli_label: Label  # helicopter chunk: big "HELICOPTER" warning
 var _heat_hint := ""
@@ -97,13 +105,13 @@ func _process(delta: float) -> void:
 		var c: Color = _vignette.color
 		c.a = alpha
 		_vignette.color = c
-	# Police chunk: while the cooldown hint shows, the wanted stars
+	# Police chunk: while the cooldown hint shows, the wanted pipes
 	# blink so the player sees the heat is about to drop.
-	if _wanted_label != null:
+	if _wanted_row != null:
 		if _heat_hint.is_empty():
-			_wanted_label.modulate = Color(1, 1, 1, 1)
+			_wanted_row.modulate = Color(1, 1, 1, 1)
 		else:
-			_wanted_label.modulate = Color(1, 1, 1, 0.55 + 0.45 * sin(_time * 6.0))
+			_wanted_row.modulate = Color(1, 1, 1, 0.55 + 0.45 * sin(_time * 6.0))
 
 
 # ------------------------------------------------------------------ API
@@ -161,15 +169,30 @@ func set_ammo(mag: int, reserve: int, has_gun: bool, weapon_name: String = "") -
 		_ammo_label.add_theme_color_override("font_color", Color(1, 1, 1))
 
 
-## Wanted level 0-5. Gold stars, hidden entirely at 0.
+## Wanted level 0-5. One golden pipe per level: reached pipes are full
+## gold, the rest are dark ghosts. The whole row is hidden at 0.
 func set_wanted(stars: int) -> void:
 	_wanted = clampi(stars, 0, 5)
-	if _wanted_label:
-		_wanted_label.text = "★".repeat(_wanted)
-		_wanted_label.visible = _wanted > 0
+	if _wanted_row == null:
+		return
+	_wanted_row.visible = _wanted > 0
+	for i in _pipes.size():
+		_pipes[i].self_modulate = PIPE_LIT if i < _wanted else PIPE_DIM
 
 
-## Police chunk: cooldown hint under the wanted stars ("LOSING
+## Debug: how many wanted pipes are lit (0 when the row is hidden).
+## Used by the pipe test to prove each heat level 0-5.
+func debug_wanted_pipes_lit() -> int:
+	if _wanted_row == null or not _wanted_row.visible:
+		return 0
+	var lit := 0
+	for p in _pipes:
+		if p.self_modulate == PIPE_LIT:
+			lit += 1
+	return lit
+
+
+## Police chunk: cooldown hint under the wanted pipes ("LOSING
 ## THEM... 4s"). Empty string hides it. Only shows while wanted > 0.
 func set_heat_hint(text: String) -> void:
 	_heat_hint = text
@@ -394,7 +417,7 @@ func _build_right_box() -> void:
 	add_child(_right_box)
 
 	# Pause button (menu + settings chunk): top-right, right-aligned,
-	# above the wanted stars. Opens the pause menu (Esc does the same).
+	# above the wanted pipes. Opens the pause menu (Esc does the same).
 	var pause_btn := Button.new()
 	pause_btn.text = "II"
 	_pause_btn = pause_btn
@@ -405,14 +428,32 @@ func _build_right_box() -> void:
 	pause_btn.pressed.connect(func() -> void: pause_requested.emit())
 	_right_box.add_child(pause_btn)
 
-	_wanted_label = _style_label(Label.new(), 34)
-	_wanted_label.text = ""
-	_wanted_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_wanted_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.0))
-	_wanted_label.visible = false
-	_right_box.add_child(_wanted_label)
+	# Wanted level (Dec 8): 5 golden pipes in one right-aligned row
+	# (5 x 56 px + 4 gaps = 296 px, fits the 316 px cluster). All five
+	# share one texture, so the row batches into a single 2D draw.
+	# Icons only (mouse_filter IGNORE): they never take a tap.
+	_wanted_row = HBoxContainer.new()
+	_wanted_row.name = "WantedPipes"
+	_wanted_row.alignment = BoxContainer.ALIGNMENT_END
+	_wanted_row.add_theme_constant_override("separation", PIPE_GAP)
+	_wanted_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_wanted_row.visible = false
+	_right_box.add_child(_wanted_row)
+	_pipes.clear()
+	for i in 5:
+		var pipe := TextureRect.new()
+		pipe.name = "Pipe%d" % (i + 1)
+		pipe.texture = PIPE_TEX
+		pipe.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pipe.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		pipe.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		pipe.custom_minimum_size = Vector2(PIPE_SIZE, PIPE_SIZE)
+		pipe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pipe.self_modulate = PIPE_DIM
+		_wanted_row.add_child(pipe)
+		_pipes.append(pipe)
 
-	# Police chunk: cooldown hint under the stars (gold, same size as
+	# Police chunk: cooldown hint under the pipes (gold, same size as
 	# the ammo text). Hidden unless the cooldown is counting.
 	_heat_label = _style_label(Label.new(), FONT_MED)
 	_heat_label.text = ""
