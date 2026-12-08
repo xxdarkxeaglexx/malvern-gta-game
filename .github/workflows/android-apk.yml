@@ -1,0 +1,110 @@
+# Hot Railed!!! — builds a debug Android APK with free Godot 4.3.
+# Runs on every push to a branch other than main, or by hand from the Actions tab.
+# Output: an artifact named HotRailed-debug-apk (arm64, for the Moto G).
+name: Android APK (debug)
+
+on:
+  push:
+    branches-ignore:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GODOT_VERSION: "4.3"
+      GODOT_RELEASE: "4.3-stable"
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Godot and export templates
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot-bin
+            ~/.local/share/godot/export_templates/4.3.stable
+          key: godot-4.3-stable-linux-templates-v1
+
+      - name: Download Godot 4.3 and export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p ~/godot-bin ~/.local/share/godot/export_templates/4.3.stable
+          cd ~/godot-bin
+          wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip" -O godot.zip
+          unzip -q godot.zip
+          mv "Godot_v${GODOT_RELEASE}_linux.x86_64" godot
+          rm godot.zip
+          wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_export_templates.tpz" -O templates.tpz
+          unzip -q templates.tpz
+          mv templates/android_debug.apk templates/android_release.apk templates/version.txt ~/.local/share/godot/export_templates/4.3.stable/
+          rm -rf templates templates.tpz
+
+      - name: Debug keystore and editor settings
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.android ~/.config/godot
+          keytool -genkeypair -v -keystore ~/.android/debug.keystore \
+            -storepass android -keypass android -alias androiddebugkey \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          echo "Android SDK: $SDK"
+          ls "$SDK/build-tools" | tail -3
+          cat > ~/.config/godot/editor_settings-4.3.tres <<SETTINGS
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "$SDK"
+          export/android/debug_keystore = "$HOME/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          SETTINGS
+          sed -i 's/^          //' ~/.config/godot/editor_settings-4.3.tres
+          cat ~/.config/godot/editor_settings-4.3.tres
+
+      - name: Import the project
+        run: |
+          set -euo pipefail
+          ~/godot-bin/godot --headless --import --path . 2>&1 | tee import.log
+          if grep -E "SCRIPT ERROR|Parse Error" import.log; then
+            echo "Script errors found"; exit 1
+          fi
+
+      - name: Export the debug APK
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: /home/runner/.android/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          ~/godot-bin/godot --headless --path . --export-debug "Android" build/HotRailed.apk 2>&1 | tee export.log
+          test -s build/HotRailed.apk
+          ls -la build/HotRailed.apk
+
+      - name: Check the APK signature
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --verbose build/HotRailed.apk
+          "$BT/aapt" dump badging build/HotRailed.apk | grep -E "package:|application-label:|native-code:|sdkVersion|targetSdkVersion"
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: HotRailed-debug-apk
+          path: build/HotRailed.apk
+          retention-days: 30
