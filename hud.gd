@@ -14,13 +14,13 @@ extends CanvasLayer
 ## Layout (landscape 1280x720, the v1 viewport):
 ##   top-left     health bar + HP number, money, ammo
 ##   top-right    wanted stars, FPS, speed (driving only)
-##   top-centre   RESERVED for the compass strip (600x124) — HUD clusters
+##   top-centre   RESERVED for the compass strip (600x44) — HUD clusters
 ##                sit beside it in landscape and move below it in portrait
 ##   centre-bottom (above the touch buttons)  interaction prompt
 ##   full screen  damage vignette (red ColorRect, fades out)
 ## All fonts 28-34 px, black outline on every label for phone readability.
 
-const COMPASS_HEIGHT_PX := 124.0  # compass.gd default height; clusters clear it in portrait
+const COMPASS_HEIGHT_PX := 44.0  # compass.gd default height (thin strip, Dec 8)
 const BAR_WIDTH := 300.0
 const BAR_HEIGHT := 34.0
 const FONT_BIG := 32
@@ -557,8 +557,8 @@ func _build_wasted() -> void:
 ## the compass) — that keeps the MISSIONS button AND the pause button
 ## inside the touch dispatcher's safe top strip (y < 140) in portrait
 ## too, where they were previously unreachable (a tap there became a
-## look-drag). The compass drops below the clusters instead (y 216..340)
-## and the mission status line sits below it (y 346..384).
+## look-drag). The compass drops below the clusters instead (y 216..260,
+## thin strip) and the mission status line keeps its row (y 346..384).
 func _apply_layout() -> void:
 	var vp: Vector2 = get_viewport().get_visible_rect().size
 	var portrait := vp.y > vp.x
@@ -573,7 +573,7 @@ func _apply_layout() -> void:
 	if portrait:
 		if compass != null:
 			compass.offset_top = 216.0
-			compass.offset_bottom = 340.0
+			compass.offset_bottom = 216.0 + COMPASS_HEIGHT_PX
 		if _mission_label != null:
 			_mission_label.offset_top = 346.0
 			_mission_label.offset_bottom = 384.0
