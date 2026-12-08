@@ -1,13 +1,25 @@
 extends Control
-## Top-centre compass strip (Malvern v2, Chunk 5).
+## Top-centre compass strip (Malvern v2, Chunk 5; thin redesign Dec 8).
 ##
 ## Godot 4.3 only, gl_compatibility. No textures: everything is drawn in
-## _draw() with the fallback font (ticks, cardinal labels, marker diamonds
-## and text). Default size 600x124, anchored top-centre; the coordinator
-## may override the offsets after add_child() if a different width is
-## wanted, but 600 px is the widest that still leaves the HUD clusters
-## (top-left / top-right) clear in 1280x720 landscape, and it fits a
-## 720 px-wide portrait screen with 60 px margins.
+## _draw() with the fallback font (ticks, heading letters, marker icons).
+##
+## THIN STRIP (Dec 8, Shane: "it's totally in the way of my view"):
+## one row only, 600x44 (was 600x124, about a third of the old height),
+## anchored to the middle of the very top of the screen (y 0..44).
+## Everything sits in that one row:
+##   - heading letters N NE E SE S SW W NW at 30 px (N in red), with a
+##     black outline so they read over any sky or building
+##   - small tick marks every 15 deg along the bottom edge
+##   - a gold caret above and below the centre = the way you face
+##   - POI markers as a 30 px coloured letter on a dark chip (P + F G $ C
+##     and the gold M mission marker), drawn on top of the heading letters
+## The old 16 px "LABEL 123m" text and the "123° NE" chip were dropped:
+## they made the strip three rows tall and 16 px was too small to read.
+## The coordinator may override the offsets after add_child() if a
+## different width is wanted; 600 px still leaves the HUD clusters
+## (top-left / top-right) clear in 1280x720 landscape and on the
+## 1604x720 phone screen.
 ##
 ## Coordinate frame (same as main.gd): north = -Z, east = +X.
 ## Heading 0 = North, clockwise: 90 = East, 180 = South, 270 = West.
@@ -27,8 +39,11 @@ extends Control
 ## FIRE (red), GUN (grey), CASH (green).
 
 const HALF_WINDOW_DEG := 60.0  # strip shows heading +/- 60 deg
-const STRIP_HEIGHT := 124.0
+const STRIP_HEIGHT := 44.0
 const DEFAULT_WIDTH := 600.0
+const LETTER_SIZE := 30  # heading letters + marker icons (big for eyesight)
+const LETTER_BASELINE := 32.0  # text baseline inside the 44 px strip
+const OUTLINE_SIZE := 6  # black outline around the heading letters
 
 var _camera_yaw := 0.0
 var _player_pos := Vector3.ZERO
@@ -37,7 +52,7 @@ var _markers: Array = []
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Default placement: top-centre, 600x120. Coordinator may override.
+	# Default placement: top-centre, 600x44. Coordinator may override.
 	anchor_left = 0.5
 	anchor_right = 0.5
 	anchor_top = 0.0
@@ -106,50 +121,43 @@ func _draw() -> void:
 	if font == null:
 		return
 	var w: float = size.x
+	var h: float = size.y
 	var cx: float = w * 0.5
 	var heading: float = heading_degrees()
 
-	# Background + border.
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.45))
-	draw_rect(Rect2(Vector2.ZERO, size), Color(1, 1, 1, 0.25), false, 2.0)
+	# Background: one see-through strip, no border box.
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.35))
 
-	# Heading readout chip, top-right (own pill, so it never collides
-	# with tick labels or marker text; it may cover a tick label at the
-	# far right edge for a moment — acceptable, the chip is the readout).
-	var chip := Rect2(w - 118.0, 4.0, 112.0, 28.0)
-	draw_rect(chip, Color(0, 0, 0, 0.6))
-	draw_rect(chip, Color(1.0, 0.84, 0.0, 0.6), false, 1.0)
-	_draw_centred(font, "%d° %s" % [int(roundf(heading)), _heading_name(heading)], 26.0, 20, Color(1.0, 0.84, 0.0), w - 62.0)
-
-	# Degree ticks every 15 deg, aligned to absolute headings.
+	# Every 15 deg, aligned to absolute headings: a heading letter on the
+	# 45 deg steps (N NE E ...), a small tick on the rest.
 	var start_deg: float = floor((heading - HALF_WINDOW_DEG) / 15.0) * 15.0
 	var deg := start_deg
 	while deg <= heading + HALF_WINDOW_DEG:
-		var rel: float = relative_bearing(_wrap_deg(deg))
+		var wrapped: float = _wrap_deg(deg)
+		var rel: float = relative_bearing(wrapped)
 		if absf(rel) <= HALF_WINDOW_DEG:
 			var x: float = marker_screen_x(rel)
-			var is_cardinal: bool = int(deg) % 90 == 0
-			var is_inter: bool = int(deg) % 45 == 0
-			var top_y := 30.0
-			var bot_y := 42.0
-			if is_cardinal:
-				top_y = 26.0
-				bot_y = 48.0
-			elif is_inter:
-				top_y = 28.0
-				bot_y = 46.0
-			draw_line(Vector2(x, top_y), Vector2(x, bot_y), Color(1, 1, 1, 0.85), 2.0)
+			var is_inter: bool = int(roundf(wrapped)) % 45 == 0
 			if is_inter:
-				var label := _heading_name(_wrap_deg(deg))
-				_draw_centred(font, label, 22.0, 22, Color(1, 1, 1), x)
+				var label := _heading_name(wrapped)
+				var col := Color(1, 1, 1)
+				if label == "N":
+					col = Color(1.0, 0.3, 0.25)
+				_draw_centred_outlined(font, label, LETTER_BASELINE, LETTER_SIZE, col, x)
+			else:
+				draw_line(Vector2(x, h - 9.0), Vector2(x, h - 2.0), Color(1, 1, 1, 0.7), 2.0)
 		deg += 15.0
 
-	# Centre caret (gold triangle) marking the current heading.
-	var caret := PackedVector2Array([
-		Vector2(cx - 8, 46), Vector2(cx + 8, 46), Vector2(cx, 56)])
-	draw_colored_polygon(caret, Color(1.0, 0.84, 0.0))
+	# Centre carets (gold), one pointing down from the top edge and one
+	# pointing up from the bottom edge, marking the way you face.
+	var gold := Color(1.0, 0.84, 0.0)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(cx - 8, 0), Vector2(cx + 8, 0), Vector2(cx, 8)]), gold)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(cx - 8, h), Vector2(cx + 8, h), Vector2(cx, h - 8)]), gold)
 
-	# POI markers.
+	# POI markers: coloured letter on a dark chip with a coloured edge,
+	# drawn last so it sits on top of any heading letter it crosses.
 	for m in _markers:
 		if not (m is Dictionary):
 			continue
@@ -162,18 +170,10 @@ func _draw() -> void:
 		var col: Color = m.get("colour", m.get("color", Color(1, 1, 1)))
 		var label: String = str(m.get("label", "?"))
 		var icon: String = str(m.get("icon_char", label.substr(0, 1)))
-		var dist: float = _player_pos.distance_to(target)
-		# Diamond marker.
-		var diamond := PackedVector2Array([
-			Vector2(x, 58), Vector2(x + 8, 66),
-			Vector2(x, 74), Vector2(x - 8, 66)])
-		draw_colored_polygon(diamond, col)
-		# Icon letter + "LABEL 123m" underneath (separate rows, no overlap
-		# with the diamond above or each other).
-		_draw_centred(font, icon, 104.0, 24, col, x)
-		_draw_centred(font, "%s %s" % [label, _format_distance(dist)], 121.0, 16, col, x)
-
-	# (Heading readout lives in the top-right chip drawn above.)
+		var chip := Rect2(x - 16.0, 5.0, 32.0, h - 10.0)
+		draw_rect(chip, Color(0, 0, 0, 0.8))
+		draw_rect(chip, col, false, 2.0)
+		_draw_centred(font, icon, LETTER_BASELINE, LETTER_SIZE, col, x)
 
 
 # ------------------------------------------------------------------ helpers
@@ -192,13 +192,16 @@ func _heading_name(deg: float) -> String:
 	return names[idx]
 
 
-func _format_distance(d: float) -> String:
-	if d >= 1000.0:
-		return "%.1fkm" % (d / 1000.0)
-	return "%dm" % int(roundf(d))
-
-
 ## Draw text centred on x, with baseline at y.
 func _draw_centred(font: Font, text: String, y: float, font_size: int, col: Color, x: float) -> void:
 	var tw: float = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size).x
 	draw_string(font, Vector2(x - tw * 0.5, y), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, col)
+
+
+## Same as _draw_centred, with a black outline first so the letter reads
+## over bright sky or pale buildings through the see-through strip.
+func _draw_centred_outlined(font: Font, text: String, y: float, font_size: int, col: Color, x: float) -> void:
+	var tw: float = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size).x
+	var pos := Vector2(x - tw * 0.5, y)
+	draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, OUTLINE_SIZE, Color(0, 0, 0, 0.9))
+	draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, col)
