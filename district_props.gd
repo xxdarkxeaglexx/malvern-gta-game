@@ -104,13 +104,15 @@ func _build() -> void:
 		var tst: SurfaceTool = _tiles[key]
 		tst.generate_normals()
 		var mesh := tst.commit()
-		tris += mesh.surface_get_array_len(0) / 3 if mesh.get_surface_count() > 0 else 0
+		if mesh.get_surface_count() > 0:
+			tris += int(mesh.surface_get_array_len(0) / 3.0)
 		var mi := MeshInstance3D.new()
 		mi.name = "DistrictProps_t%d_%d" % [key.x, key.y]
 		mi.mesh = mesh
 		mi.material_override = mat
 		mi.visibility_range_end = VIS_FAR
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		# Sun shadows are OFF in this game; never cast (no shadow pass).
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
 	print("DistrictProps: %s tiles=%d tris=%d shapes=%d build_ms=%.0f" % [
 		str(_counts), _tiles.size(), tris, _shapes,
@@ -195,7 +197,7 @@ func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, col: Color) -> vo
 ## Box centred at `c` (local), size `sz`, transformed by xf.
 func _box(st: SurfaceTool, xf: Transform3D, c: Vector3, sz: Vector3, col: Color) -> void:
 	var h := sz * 0.5
-	var p := []
+	var p: Array[Vector3] = []
 	for i in 8:
 		var v := Vector3(
 			h.x if (i & 1) else -h.x,
@@ -203,8 +205,8 @@ func _box(st: SurfaceTool, xf: Transform3D, c: Vector3, sz: Vector3, col: Color)
 			h.z if (i & 4) else -h.z)
 		p.append(xf * (c + v))
 	# faces: (a, b, c, d) counter-clockwise seen from outside
-	var faces := [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
-	var shade := [0.85, 0.85, 0.7, 1.0, 0.8, 0.9]  # baked side shading
+	var faces: Array[Array] = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
+	var shade: Array[float] = [0.85, 0.85, 0.7, 1.0, 0.8, 0.9]  # baked side shading
 	for fi in faces.size():
 		var f: Array = faces[fi]
 		var fc: Color = col * shade[fi]

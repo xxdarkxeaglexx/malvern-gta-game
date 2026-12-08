@@ -1307,7 +1307,7 @@ func _build_art_pass() -> void:
 	# and smokestacks; south/west pine woods; north utility poles;
 	# downtown brick planters). Tiled, culled past 450 m. See
 	# district_props.gd.
-	var district_props = load("res://district_props.gd").new()
+	var district_props := preload("res://district_props.gd").new()
 	district_props.name = "DistrictProps"
 	add_child(district_props)
 	district_props.setup(Callable(self, "sample_height"))
