@@ -19,9 +19,9 @@ extends CanvasLayer
 
 const SettingsScript = preload("res://settings_manager.gd")
 
-const TITLE := "MALVERN"
+const TITLE := "HOT RAILED!!!"
 const SUBTITLE := "Open-world crime prototype"
-const TITLE_NOTE := "Working title — the final name is still to be picked."
+const TITLE_NOTE := "Android test build"
 
 const FONT_TITLE := 64
 const FONT_SECTION := 34
