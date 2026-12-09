@@ -82,6 +82,7 @@ const EXIT_MIN_WANTED := CopPistol.MIN_WANTED    # 2 stars
 const EXIT_STOP_SPEED := 0.5      # m/s; same "stopped" as jackable_cars()
 const EXIT_REENTER_COOLDOWN := 3.0  # s after the driver gets back in
 const EXIT_RETRY_COOLDOWN := 1.0    # s after no officer slot was free
+const EXIT_ON_FOOT_DELAY := 0.7    # s the player must be on foot first
 # A chasing car pulls up and stops when it reaches an ON-FOOT player
 # (inside this distance) — before this chunk it never stopped near a
 # walking player, so its driver could never get out. Driving players
@@ -99,6 +100,7 @@ var police_manager: Node = null  # police chunk: roadblock officers
 
 var _cars: Array = []
 var _pit_cooldown := 0.0
+var _on_foot_time := 0.0  # s since the player last left a car
 var _pit_count := 0
 var _roadblock_active := false
 var _roadblock_center := Vector3.ZERO
@@ -427,12 +429,21 @@ func _process(delta: float) -> void:
 
 ## Police-exit chunk: a stopped patrol/chase car with the player within
 ## 30 m at wanted >= 2 asks the PoliceManager for a driver to get out.
+## Only once the player has been ON FOOT for EXIT_ON_FOOT_DELAY seconds.
 ## Jacked and scattered cars never qualify; roadblock cars are not in
 ## _cars, so they never qualify either.
 func _driver_exit_step(delta: float) -> void:
 	for pc in _cars:
 		if pc._exit_cooldown > 0.0:
 			pc._exit_cooldown -= delta
+	# Fix: never while the player is driving. Before this, any stopped
+	# cop within 30 m let its driver out even mid car-chase.
+	if _is_player_driving():
+		_on_foot_time = 0.0
+		return
+	_on_foot_time = minf(_on_foot_time + delta, EXIT_ON_FOOT_DELAY)
+	if _on_foot_time < EXIT_ON_FOOT_DELAY:
+		return
 	if player == null or wanted < EXIT_MIN_WANTED:
 		return
 	if police_manager == null or not police_manager.has_method("deploy_car_officer"):

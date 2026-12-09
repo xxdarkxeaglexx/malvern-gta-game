@@ -302,6 +302,16 @@ func deploy_car_officer(car: Node3D) -> bool:
 	return true
 
 
+## True while the player is driving a valid car (same test as
+## police_car.gd _is_player_driving). Car officers use it to go back
+## to their car instead of standing and shooting at a driver.
+func player_driving() -> bool:
+	if player == null or not bool(player.get("is_in_car")):
+		return false
+	var cref = player.get("car_ref")
+	return cref != null and is_instance_valid(cref)
+
+
 ## The driver-door spot beside a police car, on the ground.
 func car_door_pos(car: Node3D) -> Vector3:
 	var p: Vector3 = car.global_transform * EXIT_DOOR_LOCAL
@@ -887,6 +897,10 @@ class Officer extends CharacterBody3D:
 		if p == null or manager.wanted <= 0:
 			state = State.CAR_RETURN
 			return
+		# Fix: the player got into a car — walk back and drive after him.
+		if manager.player_driving():
+			state = State.CAR_RETURN
+			return
 		var dist: float = _flat_dist(global_position, p.global_position)
 		if dist > manager.EXIT_GIVE_UP_DIST:
 			state = State.CAR_RETURN
@@ -910,6 +924,7 @@ class Officer extends CharacterBody3D:
 			return
 		var p: Node3D = manager.player
 		if p != null and manager.wanted >= manager.EXIT_MIN_WANTED \
+				and not manager.player_driving() \
 				and _flat_dist(global_position, p.global_position) <= manager.EXIT_TRIGGER_DIST:
 			state = State.CAR_EXIT
 			return
