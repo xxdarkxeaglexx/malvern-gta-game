@@ -26,13 +26,13 @@ jobs:
       - name: Get main
         uses: actions/checkout@v4
         with:
-          ref: aaf2bff4587845af967cf36241105a1c71c85704
+          ref: e34e84de75501b8cc46ff08d26d1a50a8f75b829
           path: before
 
       - name: Get the haze branch
         uses: actions/checkout@v4
         with:
-          ref: horizon-ring-dec8
+          ref: neon-glow-dec8
           path: after
 
       - name: Download Godot 4.3
