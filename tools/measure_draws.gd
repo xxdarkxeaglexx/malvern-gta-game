@@ -49,6 +49,8 @@ func _build_shots() -> void:
 	_shots.append(["downtown_east_day", 0.0, 0.0, -PI * 0.5, 12.0])
 	_shots.append(["downtown_south_day", 0.0, 0.0, PI, 12.0])
 	_shots.append(["downtown_west_day", 0.0, 0.0, PI * 0.5, 12.0])
+	_shots.append(["hill_over_town_dusk", best.x, best.y, hill_yaw, 18.5])
+	_shots.append(["hill_over_town_night", best.x, best.y, hill_yaw, 0.0])
 	print("DRAWS hill vantage at (%.0f, %.0f) h=%.1f m" % [best.x, best.y, best_h])
 
 
