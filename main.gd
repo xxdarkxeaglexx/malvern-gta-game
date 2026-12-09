@@ -1495,6 +1495,38 @@ func _build_buildings() -> void:
 			count += 1
 			mi.queue_free()
 	print("Buildings KayKit: collision_meshes=%d" % count)
+	_apply_brick_walls(inst)
+
+
+## Brick chunk (graphics plan change 5): every visual building chunk gets
+## one shared ShaderMaterial that draws the same KayKit look plus a tiled
+## red brick on the light wall faces (building_brick.gdshader). One
+## material for all chunks, so the draw-call count does not change.
+func _apply_brick_walls(inst: Node) -> void:
+	var shader: Shader = load("res://building_brick.gdshader")
+	var brick: Texture2D = load("res://assets/textures/brick_tile.png")
+	if shader == null or brick == null:
+		push_error("Brick walls: shader or texture missing; buildings keep the old look")
+		return
+	var mat: ShaderMaterial = null
+	var done := 0
+	for mi in _all_mesh_instances(inst):
+		if mi.name == "BuildingsCollision" or mi.mesh == null:
+			continue
+		if mat == null:
+			var old_mat := mi.get_active_material(0) as BaseMaterial3D
+			if old_mat == null or old_mat.albedo_texture == null:
+				push_error("Brick walls: no KayKit material found; buildings keep the old look")
+				return
+			print("Brick walls: KayKit material vc_srgb=%s filter=%d" % [
+				str(old_mat.vertex_color_is_srgb), old_mat.texture_filter])
+			mat = ShaderMaterial.new()
+			mat.shader = shader
+			mat.set_shader_parameter("albedo_tex", old_mat.albedo_texture)
+			mat.set_shader_parameter("brick_tex", brick)
+		mi.material_override = mat
+		done += 1
+	print("Brick walls: chunks=%d" % done)
 
 
 ## FPS chunk: cut the terrain and road meshes into WORLD_TILE tiles.
