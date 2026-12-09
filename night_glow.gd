@@ -32,8 +32,8 @@ const SPILL_OUT := 3.5  # m, spill centre in front of the wall
 const SPILL_STRENGTH := 0.45
 const SPILL_LIFT := 0.26  # m over the terrain (sidewalks sit at +0.20)
 const GLINT_LIFT := 0.30  # m over the terrain at the glint centre
-const LAMP_GLINT_LEN := 9.0
-const LAMP_GLINT_WIDTH := 1.4
+const LAMP_GLINT_LEN := 12.0
+const LAMP_GLINT_WIDTH := 2.0
 const SIGN_GLINT_LEN := 7.0
 const SIGN_GLINT_WIDTH := 1.8
 const FADE_NEAR := 120.0  # m, glow starts to fade with distance
@@ -86,7 +86,7 @@ void vertex() {
 void fragment() {
 	float side = 1.0 - abs(UV.x);
 	float tail = 1.0 - UV.y;
-	float shape = side * side * tail;
+	float shape = side * (0.35 + 0.65 * tail);
 	ALBEDO = COLOR.rgb * COLOR.a * shape * glow * v_fade;
 }
 """
@@ -163,7 +163,7 @@ func _build() -> void:
 		var yaw: float = lamp[2]
 		var dir := Vector3(-sin(yaw), 0.0, -cos(yaw))  # toward the road, as in streetlights.gd
 		var p := Vector3(x, 0.0, z) + dir * 1.7
-		_add_glint(p, LAMP_GLINT_LEN, LAMP_GLINT_WIDTH, Color(LAMP_AMBER.r, LAMP_AMBER.g, LAMP_AMBER.b, 0.55))
+		_add_glint(p, LAMP_GLINT_LEN, LAMP_GLINT_WIDTH, Color(LAMP_AMBER.r, LAMP_AMBER.g, LAMP_AMBER.b, 0.9))
 
 	_tube_mat = StandardMaterial3D.new()
 	_tube_mat.vertex_color_use_as_albedo = true
@@ -268,7 +268,7 @@ func _add_sign_glow(tubes: ArtMeshBuilder, glow: ArtMeshBuilder, entry: Array, n
 		Color(neon.r, neon.g, neon.b, SPILL_STRENGTH), Color(neon.r, neon.g, neon.b, 0.0))
 	# 3. Neon glint on the street, starting at the foot of the wall.
 	_add_glint(Vector3(x, 0.0, z) + facing * 1.5, SIGN_GLINT_LEN, SIGN_GLINT_WIDTH,
-		Color(neon.r, neon.g, neon.b, 0.45))
+		Color(neon.r, neon.g, neon.b, 0.7))
 
 
 func _tube_bar(b: ArtMeshBuilder, mid: Vector3, axis: Vector3, half_len: float,
