@@ -166,6 +166,7 @@ func _apply(t: float) -> void:
 	# so the procedural sky keeps its gradient.
 	if _env.fog_enabled:
 		_env.fog_light_color = horizon.lerp(ground, 0.35)
-		# View-distance chunk: was 0.0012 -> 0.0020. The chase cameras now
-		# stop at 700 m; this fog (~94-96% at 700 m) hides that edge.
-		_env.fog_density = lerpf(0.0040, 0.0045, darkness)
+		# View-distance chunk: was 0.0012 -> 0.0020 -> 0.0040/0.0045 (700 m).
+		# Haze chunk: the chase cameras now stop at 450 m; this fog
+		# (~94% day, ~96% night at 450 m) hides that edge.
+		_env.fog_density = lerpf(0.0062, 0.0070, darkness)

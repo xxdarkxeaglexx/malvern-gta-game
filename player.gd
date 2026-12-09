@@ -45,8 +45,9 @@ const CAM_SPRING_RADIUS := 0.3
 # View-distance chunk: every chase camera stops drawing at this range
 # (Godot's default far plane is 4000 m, so most of the 5 km town was
 # drawn every frame). The thicker distance fog (main.gd, day_night.gd)
-# hides the cut-off.
-const CAM_FAR := 700.0
+# hides the cut-off. Haze chunk (graphics plan change 2): 700 -> 450 m,
+# the early-2000s short view; the fog is thickened to match.
+const CAM_FAR := 450.0
 const INTERACT_RANGE := 3.5   # m, max distance to enter the car
 const EXIT_SIDE_OFFSET := 2.0  # m, player placed this far to the car's side
 const EXIT_FRONT_OFFSET := 3.0  # m, fallback in front of / behind the car
@@ -589,7 +590,7 @@ func enter_car(car: CharacterBody3D) -> bool:
 	harden_camera_arm(car.get_node_or_null("CameraArm") as SpringArm3D, [car, self])
 	_car_cam = car.get_node_or_null("CameraArm/ChaseCamera") as Camera3D
 	# View-distance chunk: every car's chase camera (main, carjacked,
-	# mission and police cars) gets the same 700 m far plane here.
+	# mission and police cars) gets the same far plane (CAM_FAR) here.
 	if _car_cam != null:
 		_car_cam.far = CAM_FAR
 	if _car_cam != null:
