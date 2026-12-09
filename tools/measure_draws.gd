@@ -72,6 +72,10 @@ func _process(_delta: float) -> bool:
 		print("DRAWS %s draws=%d prims=%d far=%.0f fog=%.4f" % [
 			s[0], draws, prims, cam.far if cam != null else -1.0,
 			_main.get("_env").fog_density])
+		var shot_dir := OS.get_environment("SHOT_DIR")
+		if shot_dir != "":
+			var img := root.get_viewport().get_texture().get_image()
+			img.save_png("%s/%s.png" % [shot_dir, s[0]])
 		_stage += 1
 		_frame = 0
 		if _stage >= _shots.size():

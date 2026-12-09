@@ -8,6 +8,9 @@ on:
       - measure-draws-dec8
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   measure:
     runs-on: ubuntu-24.04
@@ -54,9 +57,20 @@ jobs:
             cp "$GITHUB_WORKSPACE/meter/tools/measure_draws.gd" ./measure_draws.gd
             ~/godot-bin/godot --headless --import --path . > import.log 2>&1 || true
             grep -E "SCRIPT ERROR|Parse Error" import.log || echo "import: 0 script errors"
-            timeout 600 xvfb-run -a -s "-screen 0 1604x720x24" ~/godot-bin/godot \
+            mkdir -p "$GITHUB_WORKSPACE/meter/shots/$b"
+            SHOT_DIR="$GITHUB_WORKSPACE/meter/shots/$b" timeout 600 xvfb-run -a -s "-screen 0 1604x720x24" ~/godot-bin/godot \
               --rendering-driver opengl3 --resolution 1604x720 --path . \
               --script res://measure_draws.gd -- --artpass > run.log 2>&1 || true
             echo "===== $b ====="
             grep -E "^DRAWS|SCRIPT ERROR|Parse Error|OpenGL API" run.log || tail -40 run.log
           done
+
+      - name: Save the pictures to this branch
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/meter"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add shots
+          git commit -m "Meter pictures [skip ci]" || exit 0
+          git push origin HEAD:measure-draws-dec8
