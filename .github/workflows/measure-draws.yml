@@ -1,0 +1,62 @@
+# Measurement branch only (never merged): counts draw calls of two builds
+# the same way, on the same machine, in one run.
+name: Measure draw calls
+
+on:
+  push:
+    branches:
+      - measure-draws-dec8
+  workflow_dispatch:
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+    steps:
+      - name: Get this branch (for the meter script)
+        uses: actions/checkout@v4
+        with:
+          path: meter
+
+      - name: Get main
+        uses: actions/checkout@v4
+        with:
+          ref: 7b68f49
+          path: before
+
+      - name: Get the haze branch
+        uses: actions/checkout@v4
+        with:
+          ref: haze-view-dec8
+          path: after
+
+      - name: Download Godot 4.3
+        run: |
+          set -euo pipefail
+          mkdir -p ~/godot-bin && cd ~/godot-bin
+          wget -q "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip" -O godot.zip
+          unzip -q godot.zip && mv Godot_v4.3-stable_linux.x86_64 godot && rm godot.zip
+
+      - name: Display and software OpenGL
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb mesa-utils libgl1-mesa-dri > /dev/null
+          xvfb-run -a glxinfo -B | grep -E "renderer|version" || true
+
+      - name: Measure both builds
+        run: |
+          set -uo pipefail
+          for b in before after; do
+            cd "$GITHUB_WORKSPACE/$b"
+            git log --oneline -1
+            cp "$GITHUB_WORKSPACE/meter/tools/measure_draws.gd" ./measure_draws.gd
+            ~/godot-bin/godot --headless --import --path . > import.log 2>&1 || true
+            grep -E "SCRIPT ERROR|Parse Error" import.log || echo "import: 0 script errors"
+            timeout 600 xvfb-run -a -s "-screen 0 1604x720x24" ~/godot-bin/godot \
+              --rendering-driver opengl3 --resolution 1604x720 --path . \
+              --script res://measure_draws.gd -- --artpass > run.log 2>&1 || true
+            echo "===== $b ====="
+            grep -E "^DRAWS|SCRIPT ERROR|Parse Error|OpenGL API" run.log || tail -40 run.log
+          done
