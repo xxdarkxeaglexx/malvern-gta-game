@@ -32,7 +32,7 @@ jobs:
       - name: Get the haze branch
         uses: actions/checkout@v4
         with:
-          ref: neon-glow-dec8
+          ref: brick-tiles-dec8
           path: after
 
       - name: Download Godot 4.3
@@ -62,7 +62,7 @@ jobs:
               --rendering-driver opengl3 --resolution 1604x720 --path . \
               --script res://measure_draws.gd -- --artpass > run.log 2>&1 || true
             echo "===== $b ====="
-            grep -E "^DRAWS|SCRIPT ERROR|Parse Error|OpenGL API" run.log || tail -40 run.log
+            grep -E "^DRAWS|Brick walls|SCRIPT ERROR|Parse Error|SHADER ERROR|ERROR|OpenGL API" run.log || tail -40 run.log
           done
 
       - name: Save the pictures to this branch
