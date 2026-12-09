@@ -1268,7 +1268,7 @@ func _build_environment() -> void:
 	_env.fog_enabled = true
 	_env.fog_light_color = Color(0.50, 0.56, 0.60)
 	_env.fog_light_energy = 1.0
-	_env.fog_density = 0.0040  # view-distance chunk: was 0.0012; ~94% fog at the 700 m far plane
+	_env.fog_density = 0.0062  # haze chunk: was 0.0040 (700 m); ~94% fog at the 450 m far plane
 	_env.fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = _env
@@ -1861,7 +1861,7 @@ func _build_car() -> void:
 	car_cam = Camera3D.new()
 	car_cam.name = "ChaseCamera"
 	car_cam.fov = 65.0
-	car_cam.far = 700.0  # view-distance chunk: same as player.gd CAM_FAR; fog hides the cut
+	car_cam.far = 450.0  # haze chunk (was 700): same as player.gd CAM_FAR; fog hides the cut
 	arm.add_child(car_cam)
 	print("Car parked at %s yaw=%.2f terrain_h=%.2f" % [
 		str(car.position), SPAWN_YAW, spawn_y])

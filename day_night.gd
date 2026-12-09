@@ -14,6 +14,11 @@ const SUNSET_H := 18.0
 const MAX_SUN_ELEV_DEG := 65.0
 const MOON_ELEV_DEG := 38.0
 const MOON_ENERGY := 0.26
+# Haze chunk (graphics plan change 2): dusty-tan summer haze by day,
+# Shane's pick. Fades out with `darkness`, so nights keep their colours.
+const HAZE_COLOR := Color(0.78, 0.70, 0.56)
+const HAZE_FOG_MIX := 0.6  # how far the day fog colour moves to the haze
+const HAZE_SKY_MIX := 0.5  # how far the sky horizon moves to the haze
 
 var time_hours := 10.0  # start: mid-morning, daylight for the first look
 var paused := false
@@ -152,11 +157,15 @@ func _apply(t: float) -> void:
 	# Darkness: 0 while the sun is 25+ deg up, 1 once it is set.
 	darkness = clampf(1.0 - elev / 25.0, 0.0, 1.0)
 
+	# Haze chunk: the horizon and the fog share the same dusty tan by day,
+	# so the fog edge at the 450 m far plane blends into the sky.
+	var day := 1.0 - darkness
+	var hazy_horizon := horizon.lerp(HAZE_COLOR, HAZE_SKY_MIX * day)
 	if _sky != null:
 		_sky.sky_top_color = sky_top
-		_sky.sky_horizon_color = horizon
+		_sky.sky_horizon_color = hazy_horizon
 		_sky.ground_bottom_color = ground
-		_sky.ground_horizon_color = horizon.lerp(ground, 0.5)
+		_sky.ground_horizon_color = hazy_horizon.lerp(ground, 0.5)
 		_sky.sun_angle_max = 30.0
 		_sky.sun_curve = 0.08
 	_env.ambient_light_color = amb_col
@@ -165,7 +174,8 @@ func _apply(t: float) -> void:
 	# night. Sky itself is NOT fogged (fog_sky_affect = 0 in main.gd),
 	# so the procedural sky keeps its gradient.
 	if _env.fog_enabled:
-		_env.fog_light_color = horizon.lerp(ground, 0.35)
-		# View-distance chunk: was 0.0012 -> 0.0020. The chase cameras now
-		# stop at 700 m; this fog (~94-96% at 700 m) hides that edge.
-		_env.fog_density = lerpf(0.0040, 0.0045, darkness)
+		_env.fog_light_color = horizon.lerp(ground, 0.35).lerp(HAZE_COLOR, HAZE_FOG_MIX * day)
+		# View-distance chunk: was 0.0012 -> 0.0020 -> 0.0040/0.0045 (700 m).
+		# Haze chunk: the chase cameras now stop at 450 m; this fog
+		# (~94% day, ~96% night at 450 m) hides that edge.
+		_env.fog_density = lerpf(0.0062, 0.0070, darkness)
