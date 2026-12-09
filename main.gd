@@ -76,6 +76,7 @@ const COURTHOUSE_POS := Vector3(-259.46, 0.0, -84.09)  # Hot Spring County Court
 const Progression = preload("res://progression.gd")
 const Radio = preload("res://radio.gd")
 const HorizonRing = preload("res://horizon_ring.gd")
+const NightGlow = preload("res://night_glow.gd")
 
 var height_img: Image  # 512x512, 8-bit via import (lossless); row 0 = north (-Z)
 var gs: Node = null  # GameState autoload
@@ -95,6 +96,7 @@ var streetscape: Node3D = null
 var stop_signs: Node3D = null  # authenticity chunk: 76 stop signs, 1 draw
 var gas_stations: Node3D = null  # authenticity chunk: 7 stations, 1 draw
 var fake_signs: Node3D = null  # authenticity chunk: 20 fake-name signs
+var night_glow: Node3D = null  # neon chunk: sign tubes, glow spill, street glints (3 draws at night, 0 by day)
 var art_particles: Node3D = null
 var _env: Environment
 var _sun: DirectionalLight3D
@@ -665,6 +667,8 @@ func _process(delta: float) -> void:
 			streetlights.set_darkness(d)
 		if streetscape != null:
 			streetscape.set_darkness(d)
+		if night_glow != null:
+			night_glow.call("set_darkness", d)
 		if car != null and car.has_method("set_headlights"):
 			car.set_headlights(d > 0.5)
 		if missions != null and missions.target_car != null and is_instance_valid(missions.target_car):
@@ -1324,6 +1328,13 @@ func _build_art_pass() -> void:
 	fake_signs.name = "FakeSigns"
 	add_child(fake_signs)
 	fake_signs.setup(Callable(self, "sample_height"))
+	# Neon chunk (graphics plan change 6): neon tubes round the 20 signs,
+	# coloured glow on the wall and ground, light streaks on the street.
+	# No real lights; hidden by day.
+	night_glow = NightGlow.new()
+	night_glow.name = "NightGlow"
+	add_child(night_glow)
+	night_glow.call("setup", Callable(self, "sample_height"))
 	art_particles = load("res://particles.gd").new()
 	art_particles.name = "ArtParticles"
 	add_child(art_particles)
