@@ -75,6 +75,7 @@ const COURTHOUSE_POS := Vector3(-259.46, 0.0, -84.09)  # Hot Spring County Court
 
 const Progression = preload("res://progression.gd")
 const Radio = preload("res://radio.gd")
+const HorizonRing = preload("res://horizon_ring.gd")
 
 var height_img: Image  # 512x512, 8-bit via import (lossless); row 0 = north (-Z)
 var gs: Node = null  # GameState autoload
@@ -1289,6 +1290,12 @@ func _build_art_pass() -> void:
 	day_night.name = "DayNight"
 	add_child(day_night)
 	day_night.setup(_env, _sun, _sky_mat)
+	# Graphics plan change 3: far ridge + pine-top ring just inside the
+	# 450 m far plane, coloured from the haze. 1 draw, no light, no collision.
+	var horizon_ring: Node3D = HorizonRing.new()
+	horizon_ring.name = "HorizonRing"
+	add_child(horizon_ring)
+	horizon_ring.call("setup", _env, day_night)
 	streetlights = load("res://streetlights.gd").new()
 	streetlights.name = "StreetLights"
 	add_child(streetlights)
