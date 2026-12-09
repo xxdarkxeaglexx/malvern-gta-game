@@ -23,7 +23,7 @@ jobs:
       - name: Get main
         uses: actions/checkout@v4
         with:
-          ref: 7b68f49
+          ref: 7b68f496d4672b8e2fb696ac5d33a2ec1bf51a38
           path: before
 
       - name: Get the haze branch
