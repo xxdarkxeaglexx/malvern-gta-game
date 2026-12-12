@@ -38,6 +38,13 @@ extends Node3D
 ## While the player is dead (WASTED hold) nobody shoots or arrests.
 
 const Rig = preload("res://character_rig.gd")
+const PersonModel = preload("res://person_model.gd")
+## People chunk (Dec 12): officers within MODEL_IN m of the camera are
+## drawn as painted PS2-style bodies (navy town patrol / tan county
+## deputy, 1 draw call each, max 4); farther ones stay boxes. Kept as a
+## body until MODEL_OUT m so nobody flickers at the edge.
+const MODEL_IN := 34.0
+const MODEL_OUT := 40.0
 const CopPistol = preload("res://cop_pistol.gd")
 
 const MAX_OFFICERS := 4
@@ -76,6 +83,7 @@ var sample_height_fn := Callable()
 var _officers: Array = []
 var _batch: MultiMeshInstance3D
 var _eye_batch: MultiMeshInstance3D
+var _models: Array[PersonModel] = []  # one painted body per officer slot
 var _rng := RandomNumberGenerator.new()
 var player_dead := false  # police-shoot chunk: set by main.gd during WASTED
 # Probe counters (police-shoot chunk): every cop shot, and the subset
@@ -132,6 +140,12 @@ func _ready() -> void:
 	add_child(_eye_batch)
 	for i in _officers.size():
 		_officers[i].rig.tint_police(_batch.multimesh, i * Rig.POLICE_PARTS)
+		var model := PersonModel.new()
+		model.name = "OfficerModel%d" % i
+		add_child(model)
+		model.set_outfit(_officers[i].rig.outfit)
+		model.visible = false
+		_models.append(model)
 	_batch.multimesh.visible_instance_count = _officers.size() * Rig.POLICE_PARTS
 	_eye_batch.multimesh.visible_instance_count = _officers.size() * 2
 	print("PoliceManager: %d officers spawned at station %s" % [officers_count(), str(station_pos)])
@@ -149,12 +163,16 @@ func _process(delta: float) -> void:
 	var eyes := _eye_batch.multimesh
 	var lo := Vector3(INF, INF, INF)
 	var hi := Vector3(-INF, -INF, -INF)
+	var cam := get_viewport().get_camera_3d()
 	for i in _officers.size():
 		var off: Officer = _officers[i]
 		var first := i * Rig.POLICE_PARTS
+		var model: PersonModel = _models[i] if i < _models.size() else null
 		if off.get("_downed"):
 			Rig.hide_range(mesh, first, Rig.POLICE_PARTS)
 			Rig.hide_range(eyes, i * 2, 2)
+			if model != null:
+				model.visible = false
 			continue
 		lo = lo.min(off.global_position)
 		hi = hi.max(off.global_position)
@@ -162,8 +180,18 @@ func _process(delta: float) -> void:
 		var base := Transform3D(Basis(Vector3.UP, off.rotation.y), off.global_position)
 		# A driver who got out of his car always has the pistol drawn.
 		var gun_out: bool = armed or off.state == Officer.State.CAR_EXIT
+		if model != null and cam != null:
+			var d := cam.global_position.distance_to(off.global_position)
+			model.visible = d <= (MODEL_OUT if model.visible else MODEL_IN)
+		off.rig.use_model = model != null and model.visible
+		off.rig.use_hand_origin = off.rig.use_model
+		if off.rig.use_model:
+			off.rig.pose_model(model, base, gun_out, 0.0, true)
+			off.rig.hand_origin = model.grip_global()
+			Rig.hide_range(eyes, i * 2, 2)
+		else:
+			off.rig.draw_eyes(eyes, i * 2, base)
 		off.rig.draw_police_pose(mesh, first, base, gun_out)
-		off.rig.draw_eyes(eyes, i * 2, base)
 	# Tight AABB around the officers so the batch culls when off-screen
 	# (a map-wide AABB would force 2 draws every frame, everywhere).
 	if lo.x < INF:
