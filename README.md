@@ -166,6 +166,29 @@ No GDScript changed; no gameplay number changed. The script refuses to run
 twice (it tags the file); to re-tune, restore the original GLB from
 `ed692b5` first.
 
+## Page Ave corner storefront fix (2026-12-12, NOT live until Phoenix deploys)
+Shane's report (Dec 8): "on page street at the intersection, the green
+building SHOULD NOT be in the street, it's over the sidewalk". The green
+building was the 15 m KayKit storefront (3 tiles, grey-blue upper floor,
+green ground floor, green/white awnings) on the south-east corner of
+Main St x Page Ave (streetscape key `corner_se`). Its front was laid at
+yaw 1.630, the direction from the building's centroid to the middle of
+its Page Ave wall, but the real wall (OSM corners (-20.21, -42.86) to
+(-8.11, -51.62)) runs at yaw 0.627. Turned 57.5 deg too far, half of the
+tile block was buried in the building and half stood across the Page Ave
+sidewalk and about 4 m into the road, showing a blank green side wall.
+- `tools/fix_page_corner_tiles.py` (Python 3 + numpy + Pillow, free)
+  turns only those tiles (1,305 tris) onto the real wall, main face
+  0.12 m proud like every KayKit tile, each tile re-seated on the ground
+  under its new spot. Same vertices, triangles, colours, nodes, material
+  and file layout in `assets/buildings_kaykit_chunks.glb`; collision mesh
+  untouched. Runs once (tags the file).
+- `streetscape.gd` `corner_se` row: yaw 1.630 -> 0.627, wall middle
+  (-14.16, -47.24), so the parapet, window glow and orange neon sit on
+  the tiles again.
+- Draw calls: 0 added (art-pass shots identical except day_page +3 from a
+  traffic car in frame). No new lights, no gameplay number changed.
+
 ## Camera-clip chunk (2026-11-28, NOT live until Phoenix verifies)
 Shane's report "walks through buildings" was the CHASE CAMERA, measured
 headless in Godot 4.3 on every building before any fix:
