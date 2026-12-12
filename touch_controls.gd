@@ -58,7 +58,11 @@ extends Control
 ##   bottom-right  FIRE (big, corner) + RELOAD above it on foot;
 ##                 GAS / BRAKE in the same slots while driving, plus
 ##                 FIRE stacked above BRAKE (drive-by chunk)
-##   bottom-centre ENTER/EXIT
+##   bottom row, right side (Dec 12 UI reboot, step 1): RADIO and
+##                 ENTER/EXIT sit in one row just left of FIRE / GAS, in
+##                 the same slots on foot and driving. They used to sit
+##                 in the centre column, right under the crosshair, which
+##                 covered the middle of the view.
 
 signal steer_changed(value: float)  # +1 = left, -1 = right (car.gd convention)
 signal gas_changed(pressed: bool)
@@ -161,16 +165,18 @@ func _ready() -> void:
 	_btn_swap = _make_button("SWAP", 1.0, 1.0, -145, -479, 100, 100, 30)
 	_btn_swap.visible = false
 
-	# --- radio chunk: RADIO in the centre column above ENTER / EXIT,
-	# same slot on foot and driving (like ENTER). Tap-only, like SWAP:
-	# the dispatcher hit-tests it, no finger is captured. It sits
-	# below the crosshair and above ENTER, clear of FIRE / BRAKE / GAS
-	# and both sticks; a tap there cycles the station instead of
-	# starting a look-drag or a MOVE stick.
-	_btn_radio = _make_button("RADIO", 0.5, 0.5, -60, -300, 120, 90, 30)
+	# --- Dec 12 UI reboot, step 1: RADIO and ENTER / EXIT moved out of
+	# the middle of the screen into the bottom row, right side, just left
+	# of FIRE / GAS: [RADIO] [ENTER] [FIRE]. Same slots on foot and
+	# driving. Both stay bottom-anchored to the right edge, so they keep
+	# their place on any phone width. RADIO is still tap-only (no finger
+	# captured); ENTER is still a rect hit-test. Gaps at every button
+	# size: ENTER's right edge stays left of FIRE's 168 px hit circle,
+	# and RADIO's hit circle stays left of ENTER (see _record_base).
+	_btn_radio = _make_button("RADIO", 1.0, 1.0, -470, -110, 120, 90, 30)
 
-	# --- bottom-centre: ENTER / EXIT ---
-	_btn_enter = _make_button("ENTER", 0.5, 0.5, -60, -120, 120, 90, 30)
+	# --- bottom row, right side: ENTER / EXIT ---
+	_btn_enter = _make_button("ENTER", 1.0, 1.0, -320, -110, 130, 90, 30)
 
 	_record_base()
 	set_driving(true)
@@ -290,8 +296,11 @@ func _record_base() -> void:
 		# driving in the RUN slot (left side, like RUN).
 		"SWAP": {"node": _btn_swap, "ox": -145, "oy": -479, "w": 100, "h": 100, "font": 30},
 		"SWAP_DRIVE": {"node": _btn_swap, "ox": 24, "oy": -354, "w": 200, "h": 90, "font": 30},
-		"RADIO": {"node": _btn_radio, "ox": -60, "oy": -300, "w": 120, "h": 90, "font": 30},
-		"ENTER": {"node": _btn_enter, "ox": -60, "oy": -120, "w": 120, "h": 90, "font": 30},
+		# Dec 12 UI reboot, step 1: bottom row, right side, left of FIRE.
+		# At base scale: RADIO x = W-470..W-350, ENTER x = W-320..W-190,
+		# FIRE hit circle reaches x = W-179. y = H-110..H-20 for both.
+		"RADIO": {"node": _btn_radio, "ox": -470, "oy": -110, "w": 120, "h": 90, "font": 30},
+		"ENTER": {"node": _btn_enter, "ox": -320, "oy": -110, "w": 130, "h": 90, "font": 30},
 	}
 
 
