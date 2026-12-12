@@ -43,12 +43,17 @@ void fragment() {
 	// 37 degree turn for the soft copy, so the two repeats never line up.
 	vec2 w2 = vec2(0.7986 * w.x - 0.6018 * w.y, 0.6018 * w.x + 0.7986 * w.y);
 	vec4 d1 = texture(asphalt_tex, w / detail_m);
-	vec4 d2 = texture(asphalt_tex, w2 / soft_m + vec2(0.37, 0.71), 3.0); // blurred on purpose
-	float macro = texture(asphalt_tex, w.yx / macro_m + vec2(0.13, 0.52), 4.0).a;
+	// The soft copy and the big patches read small, blurry mip levels on
+	// purpose (cheap, and no fine repeat can show through them).
+	vec4 d2 = textureLod(asphalt_tex, w2 / soft_m + vec2(0.37, 0.71), 4.0);
+	float macro = textureLod(asphalt_tex, w.yx / macro_m + vec2(0.13, 0.52), 6.0).a;
 
 	float lum1 = dot(d1.rgb, vec3(0.333));
 	float lum2 = dot(d2.rgb, vec3(0.333));
-	vec3 col = d1.rgb * mix(1.0, lum2 / 0.032, 0.55) * brightness;
+	// 0.033 = the tile's average brightness, so the soft copy only
+	// lightens or darkens it in broad, gentle patches.
+	float mott = clamp(lum2 / 0.033, 0.7, 1.35);
+	vec3 col = d1.rgb * mix(1.0, mott, 0.6) * brightness;
 	float lum = dot(col, vec3(0.333));
 
 	// Big patches: sun-bleached grey older asphalt, darker newer overlays.
@@ -82,13 +87,13 @@ void fragment() {
 
 	// Water: damp gutters and wheel ruts, puddles in the low spots.
 	float damp = wetness * clamp(edge * 0.9 + smoothstep(0.55, 0.85, macro) * 0.5 + tr * 0.3, 0.0, 1.0);
-	float pud = smoothstep(0.70, 0.78, d2.a * 0.75 + edge * 0.35 + tr * 0.12)
-			* smoothstep(0.40, 0.65, macro) * smoothstep(0.15, 0.6, wetness);
+	float pud = smoothstep(0.80, 0.86, d2.a * 0.70 + edge * 0.30 + tr * 0.10)
+			* smoothstep(0.50, 0.70, macro) * smoothstep(0.15, 0.6, wetness);
 	col *= 1.0 - 0.38 * damp;
 	col = mix(col, col * 0.35, pud);
 	// Fake mirror: the sky colour, stronger at a low angle (Fresnel).
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
-	EMISSION = sky_tint * (pud * (0.08 + 0.55 * fres) + damp * 0.10 * fres);
+	EMISSION = sky_tint * (pud * (0.03 + 0.22 * fres) + damp * 0.04 * fres);
 
 	// Black tar seals are a little glossy.
 	float tar = 1.0 - smoothstep(0.007, 0.012, lum1);
