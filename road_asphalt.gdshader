@@ -12,7 +12,7 @@
 //   - dusty, gritty road edges;
 //   - worn lane paint: yellow centre lines (dashed, or double on the
 //     widest roads) and white edge lines on the wider roads;
-//   - damp gutters and shallow puddles that mirror the sky colour
+//   - damp gutters, wet rings and puddles that mirror the sky colour
 //     (sky_tint, copied from the sky by main.gd twice a second) and
 //     catch the sun (low roughness).
 // Road coordinates come from tools/bake_road_coords.py:
@@ -30,7 +30,7 @@ uniform vec3 sky_tint : source_color = vec3(0.68, 0.78, 0.90);
 uniform float detail_m = 8.0;      // one close-up tile covers this many metres
 uniform float soft_m = 21.0;       // the soft, turned copy
 uniform float macro_m = 97.0;      // big patches, wet spots
-uniform float wetness = 0.5;       // 0 = bone dry, 1 = just rained
+uniform float wetness = 0.7;       // 0 = bone dry, 1 = just rained
 uniform float tracks_amount = 1.0; // wheel paths, 0 = off
 uniform float edge_line_min_width = 6.5; // white edge lines only on roads this wide (m)
 
@@ -113,26 +113,36 @@ void fragment() {
 	col = mix(col, vec3(0.78, 0.52, 0.06), yellow * 0.95);
 	float line = max(white_line, yellow);
 
-	// Water: damp gutters and wheel ruts, puddles in the low spots.
-	float damp = wetness * clamp(edge * 0.9 + smoothstep(0.55, 0.85, macro) * 0.5 + tr * 0.3, 0.0, 1.0);
-	float pud = smoothstep(0.80, 0.86, d2.a * 0.70 + edge * 0.30 + tr * 0.10)
-			* smoothstep(0.50, 0.70, macro) * smoothstep(0.15, 0.6, wetness);
-	col *= 1.0 - 0.38 * damp;
-	col = mix(col, col * 0.35, pud);
+	// Water (road change 3: wetter roads). Damp gutters and wheel ruts,
+	// a dark wet ring around each puddle, and puddles in the low spots
+	// that mirror the sky (brighter at a low angle, like real water) and
+	// catch the sun. Puddles sit near the edges and in the wheel ruts,
+	// and come in patches, so some streets stay drier than others.
+	float wet = smoothstep(0.05, 0.6, wetness);
+	float pool = d2.a * 0.70 + edge * 0.30 + tr * 0.15;
+	float patchy = smoothstep(0.35, 0.60, macro);
+	float pud = smoothstep(0.655, 0.705, pool) * patchy * wet;
+	float ring = smoothstep(0.575, 0.655, pool) * patchy * wet * (1.0 - pud);
+	float damp = wetness * clamp(edge * 0.9 + smoothstep(0.50, 0.80, macro) * 0.6 + tr * 0.35, 0.0, 1.0);
+	col *= 1.0 - 0.40 * damp;
+	col *= 1.0 - 0.45 * ring;
+	col = mix(col, col * 0.18, pud);
 	// Fake mirror: the sky colour, stronger at a low angle (Fresnel).
-	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
-	EMISSION = sky_tint * (pud * (0.03 + 0.22 * fres) + damp * 0.04 * fres);
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	vec3 mirror = sky_tint * mix(0.08, 0.55, fres);
+	EMISSION = mirror * (pud + ring * 0.15) + sky_tint * damp * 0.05 * fres;
 
 	// Black tar seals are a little glossy.
 	float tar = 1.0 - smoothstep(0.30, 0.50, lum1);
 	float rough = mix(0.93, 0.80, tr);
 	rough = mix(rough, 0.55, tar);
-	rough = mix(rough, 0.50, damp);
-	rough = mix(rough, 0.06, pud);
+	rough = mix(rough, 0.45, damp);
+	rough = mix(rough, 0.30, ring);
+	rough = mix(rough, 0.04, pud);
 	rough = mix(rough, 0.75, line);
 
 	ALBEDO = col;
 	ROUGHNESS = rough;
 	METALLIC = 0.0;
-	SPECULAR = mix(0.45, 0.6, pud);
+	SPECULAR = mix(0.45, 0.7, pud);
 }
