@@ -10,7 +10,8 @@
 //   - big patches of older grey and newer dark asphalt;
 //   - darker, smoother wheel paths in each lane;
 //   - dusty, gritty road edges;
-//   - worn white edge lines on the widest roads;
+//   - worn lane paint: yellow centre lines (dashed, or double on the
+//     widest roads) and white edge lines on the wider roads;
 //   - damp gutters and shallow puddles that mirror the sky colour
 //     (sky_tint, copied from the sky by main.gd twice a second) and
 //     catch the sun (low roughness).
@@ -28,14 +29,21 @@ uniform float macro_m = 97.0;      // big patches, wet spots
 uniform float brightness = 1.75;   // overall asphalt brightness
 uniform float wetness = 0.5;       // 0 = bone dry, 1 = just rained
 uniform float tracks_amount = 1.0; // wheel paths, 0 = off
-uniform float edge_line_min_width = 9.0; // edge lines only on roads this wide (m)
+uniform float edge_line_min_width = 6.5; // white edge lines only on roads this wide (m)
 
 varying vec3 v_world;
 varying vec3 v_road; // x = metres from one edge, y = road width, z = metres to the ribbon end
+varying float v_along; // metres along the road (for dashes)
 
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_road = vec3(UV.x * UV2.x, UV2.x, UV2.y);
+	v_along = UV.y;
+}
+
+// 1 inside [a, b], 0 outside, with soft edges aa wide (no shimmer).
+float band(float x, float a, float b, float aa) {
+	return smoothstep(a - aa, a + aa, x) - smoothstep(b - aa, b + aa, x);
 }
 
 void fragment() {
@@ -78,12 +86,28 @@ void fragment() {
 	float edge = 1.0 - smoothstep(0.08, 0.75, edge_d);
 	col = mix(col, col * vec3(1.30, 1.24, 1.14) + vec3(0.012, 0.010, 0.006), edge * 0.65);
 
-	// Worn white edge lines on the widest roads only. Paint wears off in
-	// patches and never covers the cracks.
-	float line = (smoothstep(0.24, 0.27, edge_d) - smoothstep(0.38, 0.41, edge_d))
-			* step(edge_line_min_width, width) * ends;
-	line *= clamp(0.30 + 0.9 * macro, 0.0, 1.0) * smoothstep(0.009, 0.016, lum1);
-	col = mix(col, vec3(0.62, 0.61, 0.57), line * 0.85);
+	// Lane paint, flat on the road. Paint wears off in patches and never
+	// covers the cracks. It stops a few metres before each road end, so
+	// lines do not run through junctions.
+	//   roads 9 m+ wide: white edge lines + double solid yellow centre;
+	//   roads 7 m wide:  white edge lines + dashed yellow centre;
+	//   roads 6 m wide:  dashed yellow centre (3 m dash, 9 m gap);
+	//   narrower:        no paint.
+	float aa = max(fwidth(across), 0.004) * 1.5;
+	float paint_ends = smoothstep(3.0, 7.0, v_road.z);
+	float wear = clamp(0.55 + 0.6 * macro, 0.0, 1.0) * smoothstep(0.009, 0.016, lum1);
+	float white_line = band(edge_d, 0.55, 0.69, aa) * step(edge_line_min_width, width);
+	float c = abs(across - width * 0.5);
+	float dash_t = fract(v_along / 12.0);
+	float dashed = (1.0 - smoothstep(0.075 - aa, 0.075 + aa, c))
+			* smoothstep(0.0, 0.01, dash_t) * (1.0 - smoothstep(0.25, 0.26, dash_t));
+	float double_solid = band(c, 0.06, 0.18, aa);
+	float yellow = width >= 8.5 ? double_solid : (width >= 5.5 ? dashed : 0.0);
+	white_line *= paint_ends * wear;
+	yellow *= paint_ends * wear;
+	col = mix(col, vec3(0.70, 0.69, 0.64), white_line * 0.95);
+	col = mix(col, vec3(0.78, 0.52, 0.06), yellow * 0.95);
+	float line = max(white_line, yellow);
 
 	// Water: damp gutters and wheel ruts, puddles in the low spots.
 	float damp = wetness * clamp(edge * 0.9 + smoothstep(0.55, 0.85, macro) * 0.5 + tr * 0.3, 0.0, 1.0);
