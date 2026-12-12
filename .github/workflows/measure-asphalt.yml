@@ -1,0 +1,75 @@
+# Measurement branch only (never merged): draw calls + pictures of main
+# and the asphalt branch, rendered the same way on the same machine.
+name: Measure asphalt
+
+on:
+  push:
+    branches:
+      - measure-asphalt-dec12
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Get this branch (for the meter script)
+        uses: actions/checkout@v4
+        with:
+          path: meter
+
+      - name: Get main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: before
+
+      - name: Get the asphalt branch
+        uses: actions/checkout@v4
+        with:
+          ref: asphalt-aaa-dec12
+          path: after
+
+      - name: Download Godot 4.3
+        run: |
+          set -euo pipefail
+          mkdir -p ~/godot-bin && cd ~/godot-bin
+          wget -q "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip" -O godot.zip
+          unzip -q godot.zip && mv Godot_v4.3-stable_linux.x86_64 godot && rm godot.zip
+
+      - name: Display and software OpenGL
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb mesa-utils libgl1-mesa-dri > /dev/null
+          xvfb-run -a glxinfo -B | grep -E "renderer|version" || true
+
+      - name: Measure both builds
+        run: |
+          set -uo pipefail
+          for b in before after; do
+            cd "$GITHUB_WORKSPACE/$b"
+            git log --oneline -1
+            cp "$GITHUB_WORKSPACE/meter/tools/measure_draws.gd" ./measure_draws.gd
+            ~/godot-bin/godot --headless --import --path . > import.log 2>&1 || true
+            grep -E "SCRIPT ERROR|Parse Error|SHADER ERROR" import.log || echo "import: 0 script errors"
+            mkdir -p "$GITHUB_WORKSPACE/meter/shots/$b"
+            SHOT_DIR="$GITHUB_WORKSPACE/meter/shots/$b" timeout 600 xvfb-run -a -s "-screen 0 1604x720x24" ~/godot-bin/godot \
+              --rendering-driver opengl3 --resolution 1604x720 --path . \
+              --script res://measure_draws.gd -- --artpass > run.log 2>&1 || true
+            cp run.log "$GITHUB_WORKSPACE/meter/shots/$b/run.log"
+            echo "===== $b ====="
+            grep -E "^DRAWS|Asphalt|Roads|World tiles|SCRIPT ERROR|Parse Error|SHADER ERROR|ERROR|OpenGL API" run.log || tail -40 run.log
+          done
+
+      - name: Save the pictures to this branch
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/meter"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add shots
+          git commit -m "Meter pictures [skip ci]" || exit 0
+          git push origin HEAD:measure-asphalt-dec12
