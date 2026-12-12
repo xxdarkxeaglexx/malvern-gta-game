@@ -34,8 +34,12 @@ const RIBBON_Y := {
 # Storefronts: [key, centroid, height, front_mid, front_len, front_yaw, deco]
 # Heights are all 6.0 (authenticity chunk: 1-2 stories; the old 7.0/8.0
 # heights belonged to the v2 rule and no longer match the 6 m boxes).
+# corner_se: yaw 0.627 is the real Page Ave wall (OSM corners
+# (-20.21, -42.86) to (-8.11, -51.62)); the old 1.630 pointed from the
+# centroid to the wall middle, turning this front (and its KayKit tiles,
+# see tools/fix_page_corner_tiles.py) 57 deg out over the sidewalk.
 const STOREFRONTS := [
-	["corner_se", Vector2(-1.4, -48.0), 6.0, Vector2(-14.1, -47.2), 14.9, 1.630, false],
+	["corner_se", Vector2(-1.4, -48.0), 6.0, Vector2(-14.16, -47.24), 14.9, 0.627, false],
 	["corner_ne", Vector2(2.9, -34.9), 6.0, Vector2(-7.8, -26.1), 7.2, 2.254, true],
 	["corner_nw", Vector2(-30.6, 9.0), 6.0, Vector2(-19.3, 0.1), 5.9, -0.901, false],
 	["corner_ne2", Vector2(15.5, -30.4), 6.0, Vector2(24.8, -45.2), 5.9, -0.560, false],
