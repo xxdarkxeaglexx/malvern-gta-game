@@ -1854,6 +1854,18 @@ func _apply_asphalt(inst: Node) -> void:
 		mi.material_override = mat
 		done += 1
 	print("Asphalt: meshes=%d tex=%dx%d" % [done, tex.get_width(), tex.get_height()])
+	# Puddles mirror the sky: copy the sky's horizon colour (day_night.gd
+	# changes it with the hour) into the shader twice a second. One
+	# parameter on one shared material: no per-tile work.
+	if done > 0 and _sky_mat != null:
+		var timer := Timer.new()
+		timer.name = "AsphaltSkyTint"
+		timer.wait_time = 0.5
+		timer.autostart = true
+		timer.timeout.connect(func() -> void:
+			mat.set_shader_parameter("sky_tint", _sky_mat.sky_horizon_color))
+		add_child(timer)
+		mat.set_shader_parameter("sky_tint", _sky_mat.sky_horizon_color)
 
 
 func _all_mesh_instances(node: Node) -> Array[MeshInstance3D]:

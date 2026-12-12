@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make assets/textures/asphalt_tile.png: a 512 x 512 seamless road
+"""Make assets/textures/asphalt_tile.png: a 1024 x 1024 seamless road
 surface for Hot Railed!!! (AAA asphalt chunk).
 RGB = close-up asphalt: dark binder, light and tan gravel chips, worn
 binder stains, thin cracks, and black tar crack-seal lines.
@@ -12,7 +12,7 @@ import os
 import numpy as np
 from PIL import Image
 
-SIZE = 512
+SIZE = 1024  # covers 8 m of road in the shader: 1 px ~ 8 mm
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "assets", "textures", "asphalt_tile.png")
 rng = np.random.default_rng(1915)  # fixed seed
@@ -37,7 +37,7 @@ def periodic_noise(min_period_px: float, max_period_px: float) -> np.ndarray:
 
 
 # ---- binder (the black glue) with soft stains -------------------------
-stain = periodic_noise(40, 256)
+stain = periodic_noise(80, 512)
 grain = periodic_noise(2, 6)
 img = np.zeros((SIZE, SIZE, 3))
 binder = np.array([0.19, 0.19, 0.20])
@@ -54,7 +54,7 @@ chip_cols = [
     np.array([0.52, 0.50, 0.46]),  # pale chip
 ]
 weights = np.array([0.30, 0.18, 0.26, 0.18, 0.08])
-n_chips = 11000
+n_chips = 44000
 cx = rng.uniform(0, SIZE, n_chips)
 cy = rng.uniform(0, SIZE, n_chips)
 rad = rng.gamma(1.6, 0.55, n_chips) + 0.45  # px; 1 px ~ 7 mm on the road
@@ -103,20 +103,21 @@ def walk(start, heading, steps, width, target, jitter, branch=0.012):
                  int(rng.uniform(20, 70)), width * 0.7, target, jitter * 1.3)
 
 
-for _ in range(4):
+for _ in range(6):
     walk((rng.uniform(0, SIZE), rng.uniform(0, SIZE)), rng.uniform(0, 2 * np.pi),
-         int(rng.uniform(60, 160)), 0.6, crack, 0.32, 0.006)
-# Crack-seal: long, gently wandering black lines (road crews pour tar
-# along the long cracks). One runs along the tile, one across it.
-walk((rng.uniform(0, SIZE), 0.0), np.pi * 0.5 + rng.normal(0, 0.15), 560, 4.2, tar, 0.035, 0.0)
-walk((0.0, rng.uniform(0, SIZE)), rng.normal(0, 0.15), 380, 3.6, tar, 0.045, 0.0)
+         int(rng.uniform(120, 320)), 0.7, crack, 0.28, 0.008)
+# Crack-seal: gently wandering black lines (road crews pour tar along
+# the long cracks), one along the tile and one across it.
+walk((rng.uniform(0, SIZE), 0.0), np.pi * 0.5 + rng.normal(0, 0.2), 700, 3.6, tar, 0.04, 0.0)
+walk((0.0, rng.uniform(0, SIZE)), rng.normal(0, 0.2), 420, 3.2, tar, 0.05, 0.0)
 
-img *= (1.0 - 0.45 * crack)[..., None]
+img *= (1.0 - 0.35 * crack)[..., None]
 tar_col = np.array([0.055, 0.055, 0.06])
+tar *= 0.8  # worn seal: some binder grey shows through
 img = img * (1.0 - tar[..., None]) + tar_col * tar[..., None]
 
 # ---- alpha: soft low-frequency noise for the big-scale shader work ----
-macro = periodic_noise(90, 512)
+macro = periodic_noise(180, 1024)
 macro = np.clip((macro - 0.5) * 1.4 + 0.5, 0.0, 1.0)
 
 img = np.clip(img, 0.0, 1.0)
