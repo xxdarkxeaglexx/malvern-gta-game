@@ -1459,6 +1459,20 @@ func _build_groundwork() -> void:
 	add_child(inst)
 	var tris := 0
 	var cells := 0
+	# Curbs + sidewalks chunk: one shared concrete ShaderMaterial
+	# (sidewalk_concrete.gdshader) for all cells: slab joints, sharp curb
+	# edges, grime. Falls back to the old flat vertex colours if the
+	# shader, the texture or the baked coordinates are missing.
+	var shader: Shader = load("res://sidewalk_concrete.gdshader")
+	var tex: Texture2D = load("res://assets/textures/concrete_tile.png")
+	var concrete: ShaderMaterial = null
+	if shader != null and tex != null:
+		concrete = ShaderMaterial.new()
+		concrete.shader = shader
+		concrete.set_shader_parameter("concrete_tex", tex)
+	else:
+		push_error("Sidewalks: concrete shader or texture missing; old look kept")
+	var shaded := 0
 	for gmi in _all_mesh_instances(inst):
 		if gmi.mesh == null:
 			continue
@@ -1466,12 +1480,17 @@ func _build_groundwork() -> void:
 		var garr: Array = gmi.mesh.surface_get_arrays(0)
 		var gidx: PackedInt32Array = garr[Mesh.ARRAY_INDEX]
 		tris += gidx.size() / 3
+		var am := gmi.mesh as ArrayMesh
+		if concrete != null and am != null and (am.surface_get_format(0) & Mesh.ARRAY_FORMAT_TEX_UV2) != 0:
+			gmi.material_override = concrete
+			shaded += 1
+			continue
 		var mat := StandardMaterial3D.new()
 		mat.vertex_color_use_as_albedo = true
 		mat.albedo_color = Color.WHITE
 		mat.roughness = 0.95
 		gmi.material_override = mat
-	print("Groundwork: cells=%d tris=%d" % [cells, tris])
+	print("Groundwork: cells=%d tris=%d concrete=%d" % [cells, tris, shaded])
 
 
 func _build_buildings() -> void:

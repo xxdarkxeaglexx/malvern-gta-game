@@ -21,12 +21,15 @@
 shader_type spatial;
 render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 
-uniform sampler2D asphalt_tex : source_color, filter_linear_mipmap, repeat_enable;
+// No source_color on purpose: the texture is read as plain numbers and
+// only used relative to its own average (its 1 x 1 mip level), so the
+// road looks the same whether or not a phone's GPU decodes sRGB.
+uniform sampler2D asphalt_tex : filter_linear_mipmap, repeat_enable;
+uniform vec3 asphalt_color : source_color = vec3(0.36, 0.36, 0.37); // average road colour
 uniform vec3 sky_tint : source_color = vec3(0.68, 0.78, 0.90);
 uniform float detail_m = 8.0;      // one close-up tile covers this many metres
 uniform float soft_m = 21.0;       // the soft, turned copy
 uniform float macro_m = 97.0;      // big patches, wet spots
-uniform float brightness = 1.75;   // overall asphalt brightness
 uniform float wetness = 0.5;       // 0 = bone dry, 1 = just rained
 uniform float tracks_amount = 1.0; // wheel paths, 0 = off
 uniform float edge_line_min_width = 6.5; // white edge lines only on roads this wide (m)
@@ -56,12 +59,13 @@ void fragment() {
 	vec4 d2 = textureLod(asphalt_tex, w2 / soft_m + vec2(0.37, 0.71), 4.0);
 	float macro = textureLod(asphalt_tex, w.yx / macro_m + vec2(0.13, 0.52), 6.0).a;
 
-	float lum1 = dot(d1.rgb, vec3(0.333));
-	float lum2 = dot(d2.rgb, vec3(0.333));
-	// 0.033 = the tile's average brightness, so the soft copy only
-	// lightens or darkens it in broad, gentle patches.
-	float mott = clamp(lum2 / 0.033, 0.7, 1.35);
-	vec3 col = d1.rgb * mix(1.0, mott, 0.6) * brightness;
+	vec3 avg = textureLod(asphalt_tex, vec2(0.5), 12.0).rgb; // whole-tile average
+	float avg_lum = max(dot(avg, vec3(0.333)), 0.001);
+	float lum1 = dot(d1.rgb, vec3(0.333)) / avg_lum; // 1.0 = average
+	float lum2 = dot(d2.rgb, vec3(0.333)) / avg_lum;
+	// The soft copy only lightens or darkens in broad, gentle patches.
+	float mott = clamp(lum2, 0.7, 1.35);
+	vec3 col = asphalt_color * (d1.rgb / max(avg, vec3(0.001))) * mix(1.0, mott, 0.6);
 	float lum = dot(col, vec3(0.333));
 
 	// Big patches: sun-bleached grey older asphalt, darker newer overlays.
@@ -95,7 +99,7 @@ void fragment() {
 	//   narrower:        no paint.
 	float aa = max(fwidth(across), 0.004) * 1.5;
 	float paint_ends = smoothstep(3.0, 7.0, v_road.z);
-	float wear = clamp(0.55 + 0.6 * macro, 0.0, 1.0) * smoothstep(0.009, 0.016, lum1);
+	float wear = clamp(0.55 + 0.6 * macro, 0.0, 1.0) * smoothstep(0.45, 0.70, lum1);
 	float white_line = band(edge_d, 0.55, 0.69, aa) * step(edge_line_min_width, width);
 	float c = abs(across - width * 0.5);
 	float dash_t = fract(v_along / 12.0);
@@ -120,7 +124,7 @@ void fragment() {
 	EMISSION = sky_tint * (pud * (0.03 + 0.22 * fres) + damp * 0.04 * fres);
 
 	// Black tar seals are a little glossy.
-	float tar = 1.0 - smoothstep(0.007, 0.012, lum1);
+	float tar = 1.0 - smoothstep(0.30, 0.50, lum1);
 	float rough = mix(0.93, 0.80, tr);
 	rough = mix(rough, 0.55, tar);
 	rough = mix(rough, 0.50, damp);
