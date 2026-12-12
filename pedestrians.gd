@@ -161,6 +161,38 @@ func crowd_count() -> int:
 	return _crowd.size()
 
 
+## Witness chunk: the stable id of the nearest pedestrian within
+## `radius` m of `origin` with no building between them, or -1 when
+## nobody can see it. Only runs when a crime happens: one building-ray
+## per pedestrian in range (same ray as _wall_between), nearest first.
+func find_witness(origin: Vector3, radius: float) -> int:
+	if not is_inside_tree() or _crowd.is_empty():
+		return -1
+	var space := get_world_3d().direct_space_state
+	var source := _xz(origin)
+	var best_id := -1
+	var best_sq := radius * radius
+	for person in _crowd:
+		var spot := _xz(person.position)
+		var d_sq := spot.distance_squared_to(source)
+		if d_sq > best_sq:
+			continue
+		if _wall_between(spot, source, person.position.y, space):
+			continue
+		best_id = person.id
+		best_sq = d_sq
+	return best_id
+
+
+## Witness chunk: where pedestrian `id` stands right now, or
+## Vector3.INF when it has left the crowd (despawned far away).
+func witness_position(id: int) -> Vector3:
+	for person in _crowd:
+		if person.id == id:
+			return person.position
+	return Vector3.INF
+
+
 ## Probe-only: full crowd state (position + edge + connecting +
 ## behavior + gunshot timer), aligned with debug_positions() order.
 ## Lets the --traffic flee check say WHY a pedestrian moved toward

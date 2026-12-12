@@ -13,9 +13,13 @@ extends Node3D
 ## are a single thin unshaded BoxMesh each, freed after 0.08 s.
 ## No particles, no textures, no extra lights.
 ##
-## Wanted: every shot that fires calls game_state.add_wanted(1, ...).
-## If the hit target's take_damage() reports a kill (returns true),
-## one more star is added. See SYSTEMS_README.md for the table.
+## Wanted: every shot that fires reports a +1 crime. If the hit
+## target's take_damage() reports a kill (returns true), one more +1
+## crime is reported. See SYSTEMS_README.md for the table.
+## Witness chunk: when crime_reporter is set (main.gd wires it to
+## witnesses.gd report()), the crime goes there — a walker or cop has
+## to see it before the star lands. Unset = the old instant
+## game_state.add_wanted(), exactly as before.
 ##
 ## Input is NOT polled here on purpose: the coordinator owns keys and
 ## touch buttons (R / RELOAD button -> reload(), FIRE button / mouse ->
@@ -53,6 +57,9 @@ var current_weapon := "pistol"
 ## Raycast tuning the coordinator may set before shooting:
 var collision_mask: int = 0xFFFFFFFF
 var exclude_rids: Array[RID] = []  # e.g. the shooter's own car body RID
+## Witness chunk: crime_reporter.call(stars, reason, origin). Empty
+## Callable = old instant heat straight into GameState.
+var crime_reporter: Callable = Callable()
 
 var _cooldown: float = 0.0
 var _reload_timer: float = 0.0
@@ -112,6 +119,16 @@ func _build_muzzle_flash() -> void:
 
 func setup(gs: Node) -> void:
 	game_state = gs
+
+
+## Witness chunk: one crime, worth `stars`, committed at `origin`.
+## Goes to the witness reporter when one is wired, else straight into
+## GameState (the old instant star).
+func _report_crime(stars: int, reason: String, origin: Vector3) -> void:
+	if crime_reporter.is_valid():
+		crime_reporter.call(stars, reason, origin)
+	elif game_state != null:
+		game_state.add_wanted(stars, reason)
 
 
 ## Progression chunk: equip a weapon id from the table (progression.gd
@@ -190,7 +207,7 @@ func try_shoot(from: Vector3, dir: Vector3, muzzle: Transform3D = Transform3D.ID
 	_spawn_tracer(muzzle.origin if has_muzzle else from, hit_pos)
 
 	# Shooting in public is a crime, even if the bullet hits nothing.
-	game_state.add_wanted(1, "shots fired in public")
+	_report_crime(1, "shots fired in public", from)
 	return true
 
 
@@ -288,7 +305,7 @@ func _apply_hit(hit: Dictionary, from: Vector3) -> void:
 		# Contract: take_damage(amount, from_pos) -> bool (true = killed).
 		var died: Variant = collider.call("take_damage", current_damage(), from)
 		if died == true and game_state != null:
-			game_state.add_wanted(1, "kill")
+			_report_crime(1, "kill", from)
 
 
 ## Thin unshaded box from muzzle to hit point, freed after TRACER_TIME.

@@ -193,12 +193,14 @@ func debug_wanted_pipes_lit() -> int:
 
 
 ## Police chunk: cooldown hint under the wanted pipes ("LOSING
-## THEM... 4s"). Empty string hides it. Only shows while wanted > 0.
-func set_heat_hint(text: String) -> void:
+## THEM... 4s"). Empty string hides it. Only shows while wanted > 0,
+## unless `always` is true (witness chunk: "WITNESS CALLING COPS... 4s"
+## shows at 0 stars, before the star lands).
+func set_heat_hint(text: String, always: bool = false) -> void:
 	_heat_hint = text
 	if _heat_label:
 		_heat_label.text = text
-		_heat_label.visible = not text.is_empty() and _wanted > 0
+		_heat_label.visible = not text.is_empty() and (_wanted > 0 or always)
 
 
 ## Helicopter chunk: show / hide the HELICOPTER warning.

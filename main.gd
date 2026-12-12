@@ -90,6 +90,7 @@ var police: Node3D = null
 var pcars: Node3D = null
 var heli: Node3D = null  # helicopter chunk: police_heli.gd (eyes only, 4-5 stars)
 var pedestrians: PedestrianManager
+var witnesses: Node3D = null  # witness chunk: witnesses.gd (walkers call the cops)
 var day_night: Node = null
 var streetlights: Node3D = null
 var streetscape: Node3D = null
@@ -143,6 +144,7 @@ var _prog_max_speed := 0.0  # fastest car speed seen (stage 14)
 var radio: Node = null
 var radio_probe := false  # --radio probe (this chunk)
 var heli_probe := false  # --heli probe (helicopter chunk)
+var witness_probe := false  # --witness probe (witness chunk)
 var _heli_stage := 0
 var _heli_stage_time := 0.0
 var _heli_entered := false
@@ -521,6 +523,7 @@ func _ready() -> void:
 	progression_probe = "--progression" in OS.get_cmdline_user_args()
 	radio_probe = "--radio" in OS.get_cmdline_user_args()
 	heli_probe = "--heli" in OS.get_cmdline_user_args()
+	witness_probe = "--witness" in OS.get_cmdline_user_args()
 	# Settings load first: the sticks/camera/buttons are tuned from them.
 	settings = SettingsManager.new()
 	settings.changed.connect(_on_settings_changed)
@@ -553,7 +556,7 @@ func _ready() -> void:
 	# / --missions-render / --police / --police-render / --driveby /
 	# --carjack probes boot straight into play, exactly as before —
 	# the menu must not touch them.
-	var boot_to_menu := menu_probe or (not smoke and not controls and not artpass and not missions_probe and not missions_render and not police_probe and not police_render and not driveby and not carjack and not carsgfx and not solid and not traffic_probe and not copshoot and not progression_probe and not radio_probe and not heli_probe)
+	var boot_to_menu := menu_probe or (not smoke and not controls and not artpass and not missions_probe and not missions_render and not police_probe and not police_render and not driveby and not carjack and not carsgfx and not solid and not traffic_probe and not copshoot and not progression_probe and not radio_probe and not heli_probe and not witness_probe)
 	if boot_to_menu:
 		_ui_state = "menu"
 		get_tree().paused = true
@@ -794,6 +797,9 @@ func _physics_process(delta: float) -> void:
 	if hud != null and hud.has_method("set_heat_hint"):
 		if gs != null and gs.wanted > 0 and _cooldown_timer > 0.5:
 			hud.set_heat_hint("LOSING THEM... %ds" % [int(ceil(COOLDOWN_SECONDS - _cooldown_timer))])
+		elif witnesses != null and witnesses.is_calling():
+			# Witness chunk: shows at 0 stars, before the star lands.
+			hud.set_heat_hint("WITNESS CALLING COPS... %ds" % [witnesses.seconds_left()], true)
 		else:
 			hud.set_heat_hint("")
 	_wasted_step(delta)
@@ -2290,6 +2296,8 @@ func quit_to_menu() -> void:
 ## — they come back from the profile (see the restore at the end).
 func _reset_run() -> void:
 	_cancel_wasted()  # police-shoot chunk: quit to menu mid-WASTED
+	if witnesses != null:
+		witnesses.cancel("fresh run")  # witness chunk: no call carries over
 	# An active mission is abandoned (silent cancel) on a fresh run.
 	if missions != null:
 		missions.abort_mission()
@@ -2413,6 +2421,22 @@ func _build_gameplay() -> void:
 	add_child(pedestrians)
 	pedestrians.setup(player, car, pcars)
 	pedestrians.set_wanted(0)
+
+	# Witness chunk: a crime only gives stars once a cop sees it or a
+	# walker who saw it calls it in (witnesses.gd). Every OLDER probe
+	# keeps the exact old instant stars (their checks expect them);
+	# normal play and the --witness probe use the witness rules.
+	witnesses = load("res://witnesses.gd").new()
+	witnesses.name = "Witnesses"
+	add_child(witnesses)
+	witnesses.setup(gs, pedestrians, player, Callable(self, "_police_can_see_player"))
+	witnesses.enabled = not (smoke or controls or artpass or menu_probe or missions_probe
+		or missions_render or police_probe or police_render or playfix or driveby
+		or carjack or carsgfx or solid or traffic_probe or copshoot or progression_probe
+		or radio_probe or heli_probe)
+	weapons.crime_reporter = Callable(witnesses, "report")
+	if witness_probe:
+		witnesses.start_probe(self)
 
 	# Signs + hospital heal zone + fire truck at the REAL OSM POIs.
 	markers = load("res://emergency_markers.gd").new()
@@ -2551,6 +2575,9 @@ func _on_player_entered_car(car: CharacterBody3D) -> void:
 		if gs != null:
 			gs.add_wanted(1, "car theft")
 		print("CARJACK steal seen: wanted=%d" % [gs.wanted if gs != null else -1])
+	elif witnesses != null and witnesses.enabled and player != null:
+		# Witness chunk: no cop saw it, but a walker might — and call it in.
+		witnesses.report(1, "car theft", player.global_position)
 	else:
 		print("CARJACK steal unseen: no heat")
 
