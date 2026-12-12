@@ -53,16 +53,22 @@ extends Control
 ## the player controller owns E / R / Shift / Space.
 ##
 ## Layout (GTA 3 style): no control overlaps any other.
+## Dec 12 UI reboot, step 2 (new button layout): the right thumb works
+## an arc around the big corner button instead of a tall column.
 ##   bottom-left   floating MOVE stick (spawns at the thumb) + RUN above
-##                 it on foot; steer < > in the same corner while driving
-##   bottom-right  FIRE (big, corner) + RELOAD above it on foot;
-##                 GAS / BRAKE in the same slots while driving, plus
-##                 FIRE stacked above BRAKE (drive-by chunk)
-##   bottom row, right side (Dec 12 UI reboot, step 1): RADIO and
-##                 ENTER/EXIT sit in one row just left of FIRE / GAS, in
-##                 the same slots on foot and driving. They used to sit
-##                 in the centre column, right under the crosshair, which
-##                 covered the middle of the view.
+##                 it on foot; big steer < > (120 px) in the same corner
+##                 while driving
+##   bottom-right  FIRE (big, corner). Arc around it, all within one
+##                 thumb reach: RELOAD straight above, SWAP on the
+##                 diagonal, ENTER to the left. Driving uses the same
+##                 slots: GAS corner, BRAKE above, FIRE on the diagonal,
+##                 EXIT to the left. Nothing sits higher than RELOAD /
+##                 BRAKE any more, so no button runs into the top-right
+##                 HUD (wanted pipes, FPS, speed) even at Large size —
+##                 the old SWAP / car-FIRE slot at the top of the column
+##                 did.
+##   bottom row, right side: RADIO left of ENTER/EXIT (step 1 moved
+##                 both out of the centre column, under the crosshair).
 
 signal steer_changed(value: float)  # +1 = left, -1 = right (car.gd convention)
 signal gas_changed(pressed: bool)
@@ -145,8 +151,10 @@ func _ready() -> void:
 
 	# --- bottom-left: steering (driving only — the floating MOVE stick
 	# owns this corner on foot, the steer buttons sit here instead) ---
-	_btn_steer_left = _make_button("<", 0.0, 0.0, 24, -179, 90, 90, 30)
-	_btn_steer_right = _make_button(">", 0.0, 0.0, 134, -179, 90, 90, 30)
+	# Step 2: 104x120 (was 90x90) so a thumb cannot miss while the
+	# car moves; arrows drawn at 44 px.
+	_btn_steer_left = _make_button("<", 0.0, 0.0, 24, -150, 104, 120, 44)
+	_btn_steer_right = _make_button(">", 0.0, 0.0, 140, -150, 104, 120, 44)
 
 	# --- bottom-left, above the stick corner: RUN (on foot only) ---
 	_btn_run = _make_button("RUN", 0.0, 0.0, 24, -354, 200, 90, 30)
@@ -154,15 +162,19 @@ func _ready() -> void:
 	# --- bottom-right corner: GAS / BRAKE (driving only; same slots as
 	# FIRE / RELOAD, toggled by set_driving) ---
 	_btn_gas = _make_button("GAS", 1.0, 1.0, -170, -170, 150, 150, 34)
-	_btn_brake = _make_button("BRAKE", 1.0, 1.0, -145, -340, 100, 100, 30)
+	_btn_brake = _make_button("BRAKE", 1.0, 1.0, -160, -335, 130, 110, 30)
 
-	# --- bottom-right corner: FIRE (big) + RELOAD above it ---
+	# --- bottom-right corner: FIRE (big) + RELOAD above it. Step 2:
+	# RELOAD / BRAKE are 130x110 (was 100x100) so the 30 px word fits
+	# inside the button. ---
 	_btn_shoot = _make_button("FIRE", 1.0, 1.0, -170, -170, 150, 150, 34)
-	_btn_reload = _make_button("RELOAD", 1.0, 1.0, -145, -340, 100, 100, 30)
+	_btn_reload = _make_button("RELOAD", 1.0, 1.0, -160, -335, 130, 110, 30)
 
-	# --- progression chunk: SWAP above RELOAD on foot (driving slot is
-	# the RUN position, left side — see _record_base / set_driving) ---
-	_btn_swap = _make_button("SWAP", 1.0, 1.0, -145, -479, 100, 100, 30)
+	# --- progression chunk: SWAP on foot. Step 2: on the diagonal of
+	# the thumb arc, between RELOAD and ENTER (it used to sit at the top
+	# of the right column, where Large size pushed it into the HUD).
+	# Driving slot is still the RUN position, left side ---
+	_btn_swap = _make_button("SWAP", 1.0, 1.0, -295, -290, 120, 110, 30)
 	_btn_swap.visible = false
 
 	# --- Dec 12 UI reboot, step 1: RADIO and ENTER / EXIT moved out of
@@ -232,11 +244,11 @@ func clear_touches() -> void:
 ## Show the driving set (steer/GAS/BRAKE/FIRE) or the on-foot set
 ## (RUN/FIRE/RELOAD). GAS and FIRE used to share one slot, so FIRE was
 ## on-foot only — drive-by shooting (this chunk) gives FIRE its own
-## slot while driving, stacked above BRAKE in the right column. The
-## FIRE hit circle (168 px) and the BRAKE hit circle (110 px) are
-## tangent at base scale (centres 139 px apart) and separate at Large
-## (174 px apart, radii 105 + 69), so a BRAKE press can never become
-## a shot. Geometry is re-applied here so the FIRE button jumps to its
+## slot while driving (step 2: the diagonal of the thumb arc). The
+## FIRE hit circle (168 px) and the BRAKE hit circle (110 px) stay
+## apart at every button size (centres 147 px apart at base, radii
+## 84 + 55; everything scales together), so a BRAKE press can never
+## become a shot. Geometry is re-applied here so the FIRE button jumps to its
 ## driving slot the moment the drive state changes.
 func set_driving(driving: bool) -> void:
 	_driving = driving
@@ -280,21 +292,26 @@ func set_enter_label(text: String) -> void:
 
 func _record_base() -> void:
 	_btn_base = {
-		"STEER_L": {"node": _btn_steer_left, "ox": 24, "oy": -179, "w": 90, "h": 90, "font": 30},
-		"STEER_R": {"node": _btn_steer_right, "ox": 134, "oy": -179, "w": 90, "h": 90, "font": 30},
+		# Step 2: bigger steer buttons, 104x120 (was 90x90), 12 px apart.
+		# Right edge x=244 stays left of RADIO even on a 720 px wide screen.
+		"STEER_L": {"node": _btn_steer_left, "ox": 24, "oy": -150, "w": 104, "h": 120, "font": 44},
+		"STEER_R": {"node": _btn_steer_right, "ox": 140, "oy": -150, "w": 104, "h": 120, "font": 44},
 		"RUN": {"node": _btn_run, "ox": 24, "oy": -354, "w": 200, "h": 90, "font": 30},
 		"GAS": {"node": _btn_gas, "ox": -170, "oy": -170, "w": 150, "h": 150, "font": 34},
-		"BRAKE": {"node": _btn_brake, "ox": -145, "oy": -340, "w": 100, "h": 100, "font": 30},
+		"BRAKE": {"node": _btn_brake, "ox": -160, "oy": -335, "w": 130, "h": 110, "font": 30},
 		"FIRE": {"node": _btn_shoot, "ox": -170, "oy": -170, "w": 150, "h": 150, "font": 34},
-		# Drive-by: FIRE's slot while driving, stacked above BRAKE in
-		# the right column (centre 139 px above BRAKE's centre, so the
-		# 168 px FIRE hit circle and the 110 px BRAKE hit circle are
-		# tangent at base scale and separate at Large).
-		"FIRE_DRIVE": {"node": _btn_shoot, "ox": -145, "oy": -479, "w": 100, "h": 100, "font": 30},
-		"RELOAD": {"node": _btn_reload, "ox": -145, "oy": -340, "w": 100, "h": 100, "font": 30},
-		# Progression chunk: SWAP's slots — on foot above RELOAD,
-		# driving in the RUN slot (left side, like RUN).
-		"SWAP": {"node": _btn_swap, "ox": -145, "oy": -479, "w": 100, "h": 100, "font": 30},
+		# Drive-by: FIRE's slot while driving. Step 2: on the diagonal of
+		# the thumb arc (centre W-235, H-235). Its 168 px hit circle is
+		# 147 px from BRAKE's centre (needs > 84 + 55 = 139) and 198 px
+		# from GAS's centre (needs > 168), and 125 px above EXIT's top
+		# edge, so a BRAKE / GAS / EXIT press can never become a shot.
+		# All of that scales with the button size, so it holds at Large.
+		"FIRE_DRIVE": {"node": _btn_shoot, "ox": -295, "oy": -290, "w": 120, "h": 110, "font": 30},
+		"RELOAD": {"node": _btn_reload, "ox": -160, "oy": -335, "w": 130, "h": 110, "font": 30},
+		# Progression chunk: SWAP's slots — on foot on the arc diagonal
+		# (same slot as FIRE while driving), driving in the RUN slot
+		# (left side, like RUN).
+		"SWAP": {"node": _btn_swap, "ox": -295, "oy": -290, "w": 120, "h": 110, "font": 30},
 		"SWAP_DRIVE": {"node": _btn_swap, "ox": 24, "oy": -354, "w": 200, "h": 90, "font": 30},
 		# Dec 12 UI reboot, step 1: bottom row, right side, left of FIRE.
 		# At base scale: RADIO x = W-470..W-350, ENTER x = W-320..W-190,
