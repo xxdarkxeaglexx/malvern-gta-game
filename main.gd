@@ -1824,6 +1824,36 @@ func _build_roads() -> void:
 	inst.name = "Roads"
 	add_child(inst)
 	print("Roads: visual only, no collision")
+	_apply_asphalt(inst)
+
+
+## AAA asphalt chunk: every road mesh gets one shared ShaderMaterial
+## (road_asphalt.gdshader + assets/textures/asphalt_tile.png): gravel,
+## cracks, tar seals, wheel paths, gritty edges, worn edge lines, damp
+## gutters and puddles. The road coordinates the shader needs are baked
+## into roads.glb (tools/bake_road_coords.py). Set as material_override
+## before the world-tile split, which copies it to every tile. One
+## material for all tiles, so the draw-call count does not change.
+func _apply_asphalt(inst: Node) -> void:
+	var shader: Shader = load("res://road_asphalt.gdshader")
+	var tex: Texture2D = load("res://assets/textures/asphalt_tile.png")
+	if shader == null or tex == null:
+		push_error("Asphalt: shader or texture missing; roads keep the old look")
+		return
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("asphalt_tex", tex)
+	var done := 0
+	for mi in _all_mesh_instances(inst):
+		var am := mi.mesh as ArrayMesh
+		if am == null or am.get_surface_count() == 0:
+			continue
+		if (am.surface_get_format(0) & Mesh.ARRAY_FORMAT_TEX_UV2) == 0:
+			push_error("Asphalt: %s has no road coordinates (UV2); keeps the old look" % mi.name)
+			continue
+		mi.material_override = mat
+		done += 1
+	print("Asphalt: meshes=%d tex=%dx%d" % [done, tex.get_width(), tex.get_height()])
 
 
 func _all_mesh_instances(node: Node) -> Array[MeshInstance3D]:
