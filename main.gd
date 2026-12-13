@@ -531,7 +531,8 @@ func _ready() -> void:
 	_build_terrain()
 	_build_buildings()
 	_build_roads()
-	_build_groundwork()  # gfx3: sidewalks + dashes + trees, ≤4 draws
+	_build_groundwork()  # gfx3: sidewalks + curbs, ≤4 draws (trees moved to trees.gd)
+	_build_trees()  # trees chunk: AAA street trees, MultiMesh, ≤9 draws (usually 3-5)
 	_build_car()
 	_build_player()
 	_build_ui()
@@ -1500,6 +1501,18 @@ func _build_groundwork() -> void:
 		mat.roughness = 0.95
 		gmi.material_override = mat
 	print("Groundwork: cells=%d tris=%d concrete=%d" % [cells, tris, shaded])
+
+
+func _build_trees() -> void:
+	## AAA trees chunk (world graphics step 2): the old box trees are gone
+	## from groundwork.glb (tools/bake_tree_spots.py); trees.gd draws
+	## broadleaf street trees and loblolly pines on the same 267 spots
+	## with MultiMeshInstance3D cells and tree_foliage.gdshader. Needs
+	## building_boxes (from _build_buildings) to keep crowns off walls.
+	var trees: Node3D = load("res://trees.gd").new()
+	trees.name = "Trees"
+	add_child(trees)
+	trees.build(building_boxes)
 
 
 func _build_buildings() -> void:
