@@ -53,12 +53,31 @@ extends Control
 ## the player controller owns E / R / Shift / Space.
 ##
 ## Layout (GTA 3 style): no control overlaps any other.
+## Dec 12 UI reboot, step 2 (new button layout): the right thumb works
+## an arc around the big corner button instead of a tall column.
 ##   bottom-left   floating MOVE stick (spawns at the thumb) + RUN above
-##                 it on foot; steer < > in the same corner while driving
-##   bottom-right  FIRE (big, corner) + RELOAD above it on foot;
-##                 GAS / BRAKE in the same slots while driving, plus
-##                 FIRE stacked above BRAKE (drive-by chunk)
-##   bottom-centre ENTER/EXIT
+##                 it on foot; big steer < > (120 px) in the same corner
+##                 while driving
+##   bottom-right  FIRE (big, corner). Arc around it, all within one
+##                 thumb reach: RELOAD straight above, SWAP on the
+##                 diagonal, ENTER to the left. Driving uses the same
+##                 slots: GAS corner, BRAKE above, FIRE on the diagonal,
+##                 EXIT to the left. Nothing sits higher than RELOAD /
+##                 BRAKE any more, so no button runs into the top-right
+##                 HUD (wanted pipes, FPS, speed) even at Large size —
+##                 the old SWAP / car-FIRE slot at the top of the column
+##                 did.
+##   bottom row, right side: RADIO left of ENTER/EXIT (step 1 moved
+##                 both out of the centre column, under the crosshair).
+## Dec 12 UI reboot, step 3 (new button look): every button is a dark
+## see-through panel with a bright colour-coded border, round corners
+## (FIRE and GAS are full circles, matching their round hit circles)
+## and big white text. Colours: FIRE red, GAS green,
+## BRAKE orange, RELOAD gold, SWAP blue, ENTER/EXIT teal, RADIO pink,
+## RUN and steering white. A held button (FIRE, GAS, BRAKE, RUN,
+## steering) fills with its colour while the finger is down. Only
+## StyleBoxFlat (no textures, no shaders, no lights): same one panel +
+## one label per button as Godot's default grey style.
 
 signal steer_changed(value: float)  # +1 = left, -1 = right (car.gd convention)
 signal gas_changed(pressed: bool)
@@ -87,6 +106,14 @@ var _driving := true
 # from it, so Small / Medium / Large keep the GTA 3 layout proportions.
 var _btn_scale := 1.0
 var _btn_base := {}  # name -> {node, ox, oy, w, h, font}
+# Step 3 look: button -> {"accent": Color, "round": bool, "idle":
+# StyleBoxFlat, "held": StyleBoxFlat}. Re-built by _apply_look on
+# every size change so borders and corners scale with the button.
+var _btn_look := {}
+const LOOK_BG := Color(0.04, 0.03, 0.06, 0.55)  # dark see-through panel
+const LOOK_BORDER_PX := 4.0  # border width at Medium size
+const LOOK_CORNER_PX := 22.0  # corner radius at Medium (round buttons: half size)
+const LOOK_HELD_ALPHA := 0.55  # held fill: the accent colour at this alpha
 
 # One touch index per job (-1 = free). A finger keeps its job until lift,
 # whatever else happens on screen — that is the whole point.
@@ -141,8 +168,10 @@ func _ready() -> void:
 
 	# --- bottom-left: steering (driving only — the floating MOVE stick
 	# owns this corner on foot, the steer buttons sit here instead) ---
-	_btn_steer_left = _make_button("<", 0.0, 0.0, 24, -179, 90, 90, 30)
-	_btn_steer_right = _make_button(">", 0.0, 0.0, 134, -179, 90, 90, 30)
+	# Step 2: 104x120 (was 90x90) so a thumb cannot miss while the
+	# car moves; arrows drawn at 44 px.
+	_btn_steer_left = _make_button("<", 0.0, 0.0, 24, -150, 104, 120, 44)
+	_btn_steer_right = _make_button(">", 0.0, 0.0, 140, -150, 104, 120, 44)
 
 	# --- bottom-left, above the stick corner: RUN (on foot only) ---
 	_btn_run = _make_button("RUN", 0.0, 0.0, 24, -354, 200, 90, 30)
@@ -150,27 +179,33 @@ func _ready() -> void:
 	# --- bottom-right corner: GAS / BRAKE (driving only; same slots as
 	# FIRE / RELOAD, toggled by set_driving) ---
 	_btn_gas = _make_button("GAS", 1.0, 1.0, -170, -170, 150, 150, 34)
-	_btn_brake = _make_button("BRAKE", 1.0, 1.0, -145, -340, 100, 100, 30)
+	_btn_brake = _make_button("BRAKE", 1.0, 1.0, -165, -335, 140, 110, 30)
 
-	# --- bottom-right corner: FIRE (big) + RELOAD above it ---
+	# --- bottom-right corner: FIRE (big) + RELOAD above it. Step 2:
+	# RELOAD / BRAKE are 140x110 (was 100x100) so the 30 px word fits
+	# inside the button. ---
 	_btn_shoot = _make_button("FIRE", 1.0, 1.0, -170, -170, 150, 150, 34)
-	_btn_reload = _make_button("RELOAD", 1.0, 1.0, -145, -340, 100, 100, 30)
+	_btn_reload = _make_button("RELOAD", 1.0, 1.0, -165, -335, 140, 110, 30)
 
-	# --- progression chunk: SWAP above RELOAD on foot (driving slot is
-	# the RUN position, left side — see _record_base / set_driving) ---
-	_btn_swap = _make_button("SWAP", 1.0, 1.0, -145, -479, 100, 100, 30)
+	# --- progression chunk: SWAP on foot. Step 2: on the diagonal of
+	# the thumb arc, between RELOAD and ENTER (it used to sit at the top
+	# of the right column, where Large size pushed it into the HUD).
+	# Driving slot is still the RUN position, left side ---
+	_btn_swap = _make_button("SWAP", 1.0, 1.0, -295, -290, 120, 110, 30)
 	_btn_swap.visible = false
 
-	# --- radio chunk: RADIO in the centre column above ENTER / EXIT,
-	# same slot on foot and driving (like ENTER). Tap-only, like SWAP:
-	# the dispatcher hit-tests it, no finger is captured. It sits
-	# below the crosshair and above ENTER, clear of FIRE / BRAKE / GAS
-	# and both sticks; a tap there cycles the station instead of
-	# starting a look-drag or a MOVE stick.
-	_btn_radio = _make_button("RADIO", 0.5, 0.5, -60, -300, 120, 90, 30)
+	# --- Dec 12 UI reboot, step 1: RADIO and ENTER / EXIT moved out of
+	# the middle of the screen into the bottom row, right side, just left
+	# of FIRE / GAS: [RADIO] [ENTER] [FIRE]. Same slots on foot and
+	# driving. Both stay bottom-anchored to the right edge, so they keep
+	# their place on any phone width. RADIO is still tap-only (no finger
+	# captured); ENTER is still a rect hit-test. Gaps at every button
+	# size: ENTER's right edge stays left of FIRE's 168 px hit circle,
+	# and RADIO's hit circle stays left of ENTER (see _record_base).
+	_btn_radio = _make_button("RADIO", 1.0, 1.0, -475, -110, 135, 90, 30)
 
-	# --- bottom-centre: ENTER / EXIT ---
-	_btn_enter = _make_button("ENTER", 0.5, 0.5, -60, -120, 120, 90, 30)
+	# --- bottom row, right side: ENTER / EXIT ---
+	_btn_enter = _make_button("ENTER", 1.0, 1.0, -320, -110, 130, 90, 30)
 
 	_record_base()
 	set_driving(true)
@@ -202,6 +237,9 @@ func clear_touches() -> void:
 	_steer_l_finger = -1
 	_steer_r_finger = -1
 	_touch_pos.clear()
+	# Step 3 look: no button stays filled after pause / menu / drive change.
+	for held_btn in [_btn_shoot, _btn_gas, _btn_brake, _btn_run, _btn_steer_left, _btn_steer_right]:
+		_set_held(held_btn as Button, false)
 	_left_down = false
 	_right_down = false
 	_run_held = false
@@ -226,11 +264,11 @@ func clear_touches() -> void:
 ## Show the driving set (steer/GAS/BRAKE/FIRE) or the on-foot set
 ## (RUN/FIRE/RELOAD). GAS and FIRE used to share one slot, so FIRE was
 ## on-foot only — drive-by shooting (this chunk) gives FIRE its own
-## slot while driving, stacked above BRAKE in the right column. The
-## FIRE hit circle (168 px) and the BRAKE hit circle (110 px) are
-## tangent at base scale (centres 139 px apart) and separate at Large
-## (174 px apart, radii 105 + 69), so a BRAKE press can never become
-## a shot. Geometry is re-applied here so the FIRE button jumps to its
+## slot while driving (step 2: the diagonal of the thumb arc). The
+## FIRE hit circle (168 px) and the BRAKE hit circle (110 px) stay
+## apart at every button size (centres 147 px apart at base, radii
+## 84 + 55; everything scales together), so a BRAKE press can never
+## become a shot. Geometry is re-applied here so the FIRE button jumps to its
 ## driving slot the moment the drive state changes.
 func set_driving(driving: bool) -> void:
 	_driving = driving
@@ -274,24 +312,32 @@ func set_enter_label(text: String) -> void:
 
 func _record_base() -> void:
 	_btn_base = {
-		"STEER_L": {"node": _btn_steer_left, "ox": 24, "oy": -179, "w": 90, "h": 90, "font": 30},
-		"STEER_R": {"node": _btn_steer_right, "ox": 134, "oy": -179, "w": 90, "h": 90, "font": 30},
+		# Step 2: bigger steer buttons, 104x120 (was 90x90), 12 px apart.
+		# Right edge x=244 stays left of RADIO even on a 720 px wide screen.
+		"STEER_L": {"node": _btn_steer_left, "ox": 24, "oy": -150, "w": 104, "h": 120, "font": 44},
+		"STEER_R": {"node": _btn_steer_right, "ox": 140, "oy": -150, "w": 104, "h": 120, "font": 44},
 		"RUN": {"node": _btn_run, "ox": 24, "oy": -354, "w": 200, "h": 90, "font": 30},
 		"GAS": {"node": _btn_gas, "ox": -170, "oy": -170, "w": 150, "h": 150, "font": 34},
-		"BRAKE": {"node": _btn_brake, "ox": -145, "oy": -340, "w": 100, "h": 100, "font": 30},
+		"BRAKE": {"node": _btn_brake, "ox": -165, "oy": -335, "w": 140, "h": 110, "font": 30},
 		"FIRE": {"node": _btn_shoot, "ox": -170, "oy": -170, "w": 150, "h": 150, "font": 34},
-		# Drive-by: FIRE's slot while driving, stacked above BRAKE in
-		# the right column (centre 139 px above BRAKE's centre, so the
-		# 168 px FIRE hit circle and the 110 px BRAKE hit circle are
-		# tangent at base scale and separate at Large).
-		"FIRE_DRIVE": {"node": _btn_shoot, "ox": -145, "oy": -479, "w": 100, "h": 100, "font": 30},
-		"RELOAD": {"node": _btn_reload, "ox": -145, "oy": -340, "w": 100, "h": 100, "font": 30},
-		# Progression chunk: SWAP's slots — on foot above RELOAD,
-		# driving in the RUN slot (left side, like RUN).
-		"SWAP": {"node": _btn_swap, "ox": -145, "oy": -479, "w": 100, "h": 100, "font": 30},
+		# Drive-by: FIRE's slot while driving. Step 2: on the diagonal of
+		# the thumb arc (centre W-235, H-235). Its 168 px hit circle is
+		# 147 px from BRAKE's centre (needs > 84 + 55 = 139) and 198 px
+		# from GAS's centre (needs > 168), and 125 px above EXIT's top
+		# edge, so a BRAKE / GAS / EXIT press can never become a shot.
+		# All of that scales with the button size, so it holds at Large.
+		"FIRE_DRIVE": {"node": _btn_shoot, "ox": -295, "oy": -290, "w": 120, "h": 110, "font": 30},
+		"RELOAD": {"node": _btn_reload, "ox": -165, "oy": -335, "w": 140, "h": 110, "font": 30},
+		# Progression chunk: SWAP's slots — on foot on the arc diagonal
+		# (same slot as FIRE while driving), driving in the RUN slot
+		# (left side, like RUN).
+		"SWAP": {"node": _btn_swap, "ox": -295, "oy": -290, "w": 120, "h": 110, "font": 30},
 		"SWAP_DRIVE": {"node": _btn_swap, "ox": 24, "oy": -354, "w": 200, "h": 90, "font": 30},
-		"RADIO": {"node": _btn_radio, "ox": -60, "oy": -300, "w": 120, "h": 90, "font": 30},
-		"ENTER": {"node": _btn_enter, "ox": -60, "oy": -120, "w": 120, "h": 90, "font": 30},
+		# Dec 12 UI reboot, step 1: bottom row, right side, left of FIRE.
+		# At base scale: RADIO x = W-475..W-340, ENTER x = W-320..W-190,
+		# FIRE hit circle reaches x = W-179. y = H-110..H-20 for both.
+		"RADIO": {"node": _btn_radio, "ox": -475, "oy": -110, "w": 135, "h": 90, "font": 30},
+		"ENTER": {"node": _btn_enter, "ox": -320, "oy": -110, "w": 130, "h": 90, "font": 30},
 	}
 
 
@@ -337,6 +383,7 @@ func set_button_scale(scale: float) -> void:
 		b.offset_right = ox + w
 		b.offset_bottom = oy + h
 		b.add_theme_font_size_override("font_size", maxi(16, int(roundf(float(d["font"]) * scale))))
+		_apply_look(b, w, h, scale)  # step 3: borders + corners scale too
 
 
 ## Keep the root sized to the viewport (see _ready).
@@ -495,29 +542,35 @@ func _on_release(index: int, _pos: Vector2) -> void:
 	elif index == _fire_finger:
 		_fire_finger = -1
 		fire_held = false
+		_set_held(_btn_shoot, false)
 		shoot_stopped.emit()
 		get_viewport().set_input_as_handled()
 	elif index == _gas_finger:
 		_gas_finger = -1
+		_set_held(_btn_gas, false)
 		gas_changed.emit(false)
 		get_viewport().set_input_as_handled()
 	elif index == _brake_finger:
 		_brake_finger = -1
+		_set_held(_btn_brake, false)
 		brake_changed.emit(false)
 		get_viewport().set_input_as_handled()
 	elif index == _run_finger:
 		_run_finger = -1
 		_run_held = false
+		_set_held(_btn_run, false)
 		_update_run()
 		get_viewport().set_input_as_handled()
 	elif index == _steer_l_finger:
 		_steer_l_finger = -1
 		_left_down = false
+		_set_held(_btn_steer_left, false)
 		_emit_steer()
 		get_viewport().set_input_as_handled()
 	elif index == _steer_r_finger:
 		_steer_r_finger = -1
 		_right_down = false
+		_set_held(_btn_steer_right, false)
 		_emit_steer()
 		get_viewport().set_input_as_handled()
 
@@ -531,11 +584,13 @@ func _try_button_press(index: int, pos: Vector2) -> bool:
 			and _in_circle(pos, _btn_shoot, FIRE_HIT_RADIUS * _btn_scale):
 		_fire_finger = index
 		fire_held = true
+		_set_held(_btn_shoot, true)
 		shoot_started.emit()
 		return true
 	if _btn_gas.visible and _gas_finger == -1 \
 			and _in_circle(pos, _btn_gas, FIRE_HIT_RADIUS * _btn_scale):
 		_gas_finger = index
+		_set_held(_btn_gas, true)
 		gas_changed.emit(true)
 		return true
 	if _btn_reload.visible and _in_circle(pos, _btn_reload, BUTTON_HIT_RADIUS * _btn_scale):
@@ -552,6 +607,7 @@ func _try_button_press(index: int, pos: Vector2) -> bool:
 	if _btn_brake.visible and _brake_finger == -1 \
 			and _in_circle(pos, _btn_brake, BUTTON_HIT_RADIUS * _btn_scale):
 		_brake_finger = index
+		_set_held(_btn_brake, true)
 		brake_changed.emit(true)
 		return true
 	if _btn_enter.visible and _btn_enter.get_global_rect().has_point(pos):
@@ -561,18 +617,21 @@ func _try_button_press(index: int, pos: Vector2) -> bool:
 			and _btn_run.get_global_rect().has_point(pos):
 		_run_finger = index
 		_run_held = true
+		_set_held(_btn_run, true)
 		_update_run()
 		return true
 	if _btn_steer_left.visible and _steer_l_finger == -1 \
 			and _btn_steer_left.get_global_rect().has_point(pos):
 		_steer_l_finger = index
 		_left_down = true
+		_set_held(_btn_steer_left, true)
 		_emit_steer()
 		return true
 	if _btn_steer_right.visible and _steer_r_finger == -1 \
 			and _btn_steer_right.get_global_rect().has_point(pos):
 		_steer_r_finger = index
 		_right_down = true
+		_set_held(_btn_steer_right, true)
 		_emit_steer()
 		return true
 	return false
@@ -641,7 +700,87 @@ func _make_button(text: String, anchor_x: float, _anchor_y: float, ox: int, oy: 
 	b.offset_top = oy
 	b.offset_bottom = oy + h
 	add_child(b)
+	_style_button(b, text)
 	return b
+
+
+## Step 3 look: colour-code a button by its label and give it the dark
+## panel + bright border style. Labels that change later (ENTER ->
+## EXIT / STEAL / JACK) keep the colour picked here.
+func _style_button(b: Button, text: String) -> void:
+	var accent := Color(0.92, 0.92, 0.92)  # RUN, steering
+	var round_btn := false
+	match text:
+		"FIRE":
+			accent = Color(1.0, 0.22, 0.25)
+			round_btn = true
+		"GAS":
+			accent = Color(0.25, 0.95, 0.45)
+			round_btn = true
+		"BRAKE":
+			accent = Color(1.0, 0.55, 0.12)
+		"RELOAD":
+			accent = Color(1.0, 0.82, 0.15)
+		"SWAP":
+			accent = Color(0.35, 0.75, 1.0)
+		"ENTER":
+			accent = Color(0.15, 0.95, 0.90)
+		"RADIO":
+			accent = Color(0.98, 0.40, 0.92)
+	b.add_theme_color_override("font_color", Color(1, 1, 1))
+	b.add_theme_color_override("font_pressed_color", Color(1, 1, 1))
+	b.add_theme_color_override("font_hover_color", Color(1, 1, 1))
+	# No text outline: in this renderer an outlined label costs one extra
+	# draw call per button (measured +8 with the car set showing). White
+	# on the dark panel reads clearly without it.
+	_btn_look[b] = {"accent": accent, "round": round_btn}
+	_apply_look(b, b.offset_right - b.offset_left, b.offset_bottom - b.offset_top, 1.0)
+
+
+## Step 3 look: (re)build the idle + held styles for a button of size
+## w x h at button scale `scale`, and show the idle one (or the held
+## one if a finger is on it right now).
+func _apply_look(b: Button, w: float, h: float, scale: float) -> void:
+	if not _btn_look.has(b):
+		return
+	var look: Dictionary = _btn_look[b] as Dictionary
+	var accent: Color = look["accent"] as Color
+	# Round buttons: corners one pixel short of half the size — at exactly
+	# half, Godot draws a thin seam down the middle of the circle.
+	var radius := int(floorf(minf(w, h) * 0.5)) - 1 if bool(look["round"]) \
+			else int(roundf(LOOK_CORNER_PX * scale))
+	var border := maxi(2, int(roundf(LOOK_BORDER_PX * scale)))
+	var idle := StyleBoxFlat.new()
+	idle.bg_color = LOOK_BG
+	idle.border_color = accent
+	idle.set_border_width_all(border)
+	idle.set_corner_radius_all(radius)
+	idle.anti_aliasing = true
+	var held := idle.duplicate() as StyleBoxFlat
+	held.bg_color = Color(accent.r, accent.g, accent.b, LOOK_HELD_ALPHA)
+	held.border_color = Color(1, 1, 1)
+	look["idle"] = idle
+	look["held"] = held
+	var is_held := bool(look.get("is_held", false))
+	_set_style(b, held if is_held else idle)
+
+
+func _set_style(b: Button, sb: StyleBoxFlat) -> void:
+	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
+		b.add_theme_stylebox_override(state, sb)
+
+
+## Step 3 look: fill a held button with its colour while a finger is on
+## it (visual only — the dispatcher's finger jobs are unchanged).
+func _set_held(b: Button, on: bool) -> void:
+	if b == null or not _btn_look.has(b):
+		return
+	var look: Dictionary = _btn_look[b] as Dictionary
+	if bool(look.get("is_held", false)) == on:
+		return
+	look["is_held"] = on
+	if look.has("idle"):
+		_set_style(b, (look["held"] if on else look["idle"]) as StyleBoxFlat)
 
 
 func _emit_steer() -> void:
