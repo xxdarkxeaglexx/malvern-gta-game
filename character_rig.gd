@@ -1,5 +1,11 @@
 extends RefCounted
 ## Shared box rig. All parts in a batch use one mesh, material, and draw surface.
+## People chunk (Dec 12): near people, the player and cops are drawn as real
+## PS2-style bodies (person_model.gd) posed by pose_model() below from the
+## SAME walk numbers. While `use_model` is on, draw_pose / draw_police_pose
+## hide the body boxes and only draw the held gun, moved to the body's real
+## hand (`use_hand_origin` / `hand_origin`). Far people stay boxes, coloured
+## from the same outfit so nobody changes clothes when they swap.
 
 const BODY_PARTS := 13
 const HERO_PARTS := 16
@@ -16,6 +22,25 @@ const PANTS := [Color("#393d4b"), Color("#555049"), Color("#47483a")]
 const SKINS := [Color("#c68c65"), Color("#e0ad89"), Color("#986545"), Color("#74462f")]
 const HAIR := Color("#342925")
 const SHOES := Color("#28292c")
+## Civilian outfits (person_model.gd OUTFIT_BODY / assets/people/*.png):
+## [outfit, shirt, pants, skin, hair] — the far box colours match the
+## painted texture, so a person keeps their look at any distance.
+const CIVILIAN_OUTFITS := [
+	["townie_tee", Color("#8f2f2a"), Color("#3a4a68"), Color("#e0ad89"), Color("#5a3d27")],
+	["flannel", Color("#8c2a24"), Color("#2c3a55"), Color("#c68c65"), Color("#342925")],
+	["hivis", Color("#c8f03a"), Color("#8f805f"), Color("#865838"), Color("#17120f")],
+	["polo", Color("#4d6b3a"), Color("#8a7a5a"), Color("#986545"), Color("#1a1410")],
+	["old_timer", Color("#7a8a9a"), Color("#4a4a50"), Color("#e8b896"), Color("#b8b4ac")],
+	["woman_casual", Color("#3f5f8a"), Color("#24272e"), Color("#f0c4a0"), Color("#c49a5a")],
+	["woman_cardigan", Color("#6d5c4b"), Color("#555049"), Color("#5e3b26"), Color("#17120f")],
+	["woman_red", Color("#a8323a"), Color("#2a3550"), Color("#c68c65"), Color("#2a1a12")],
+]
+## Police outfits: [outfit, shirt, pants, cap, skin].
+const POLICE_OUTFITS := [
+	["patrol", NAVY, NAVY_DARK, Color("#0a1240"), Color("#a8724e")],
+	["deputy", Color("#b59f72"), Color("#3b3626"), Color("#5a4630"), Color("#e0ad89")],
+]
+const PersonModel = preload("res://person_model.gd")
 static var _hidden_part := Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3.ZERO)
 
 static var _box: BoxMesh
@@ -31,6 +56,15 @@ var pants: Color
 var skin: Color
 var hat := false
 var bag := false
+var hair := HAIR
+var cap_color := NAVY_DARK
+## person_model.gd outfit name (texture + body).
+var outfit := "townie_tee"
+## True while a person_model.gd body stands in for the boxes.
+var use_model := false
+## Held-gun boxes follow this hand point (base space) when set.
+var use_hand_origin := false
+var hand_origin := Vector3.ZERO
 
 
 static func make_batch(capacity: int) -> MultiMeshInstance3D:
@@ -90,14 +124,20 @@ static func hide_range(mesh: MultiMesh, first: int, count: int) -> void:
 func style_civilian(rng: RandomNumberGenerator) -> void:
 	height = rng.randf_range(1.65, 1.95)
 	phase = rng.randf_range(0.0, TAU)
-	shirt = SHIRTS[rng.randi_range(0, SHIRTS.size() - 1)]
-	pants = PANTS[rng.randi_range(0, PANTS.size() - 1)]
-	skin = SKINS[rng.randi_range(0, SKINS.size() - 1)]
-	hat = rng.randf() < 0.32
-	bag = rng.randf() < 0.24
+	var look: Array = CIVILIAN_OUTFITS[rng.randi_range(0, CIVILIAN_OUTFITS.size() - 1)]
+	outfit = look[0]
+	shirt = look[1]
+	pants = look[2]
+	skin = look[3]
+	hair = look[4]
+	# The painted bodies carry no hats or bags, so the far boxes don't
+	# either (a hat would vanish when the person comes close).
+	hat = false
+	bag = false
 
 
 func style_hero() -> void:
+	outfit = "hero"
 	height = 1.84
 	shirt = Color("#15515c")
 	pants = Color("#272c3d")
@@ -108,16 +148,20 @@ func style_hero() -> void:
 func style_police(rng: RandomNumberGenerator) -> void:
 	height = rng.randf_range(1.75, 1.92)
 	phase = rng.randf_range(0.0, TAU)
-	shirt = NAVY
-	pants = NAVY_DARK
-	skin = SKINS[rng.randi_range(0, SKINS.size() - 1)]
+	# Navy town patrol or tan county deputy (visual only).
+	var look: Array = POLICE_OUTFITS[rng.randi_range(0, POLICE_OUTFITS.size() - 1)]
+	outfit = look[0]
+	shirt = look[1]
+	pants = look[2]
+	cap_color = look[3]
+	skin = look[4]
 	hat = true  # police cap
 	bag = false
 
 
 func tint(mesh: MultiMesh, first: int, hero: bool = false) -> void:
 	var colors := [
-		shirt, skin, shirt.darkened(0.25) if hat else HAIR,
+		shirt, skin, shirt.darkened(0.25) if hat else hair,
 		pants, SHOES, pants, SHOES, shirt, skin, shirt, skin,
 		shirt.darkened(0.25), Color("#645146"),
 	]
@@ -134,9 +178,9 @@ func tint(mesh: MultiMesh, first: int, hero: bool = false) -> void:
 ## no metallic channel, and a bright gold reads as a badge in flat light.
 func tint_police(mesh: MultiMesh, first: int) -> void:
 	var colors := [
-		NAVY, skin, NAVY_DARK, NAVY_DARK,
-		NAVY_DARK, SHOES, NAVY_DARK, SHOES,
-		NAVY, skin, NAVY, skin,
+		shirt, skin, cap_color, cap_color,
+		pants, SHOES, pants, SHOES,
+		shirt, skin, shirt, skin,
 		Color("#0a0a0c"), GOLD_BADGE, Color("#1c1c20"),
 	]
 	for i in colors.size():
@@ -149,6 +193,31 @@ func animate(delta: float, speed: float, running: bool, cowering: bool, turn_lea
 	duck = lerpf(duck, float(cowering), minf(8.0 * delta, 1.0))
 	lean = lerpf(lean, turn_lean, minf(9.0 * delta, 1.0))
 	phase = fposmod(phase + delta * lerpf(2.8, lerpf(8.0, 13.0, run_blend), stride), TAU)
+
+
+## Pose a person_model.gd body from this rig's walk numbers. Same body
+## transform (bob, lean, duck, height) and the same limb pitches as
+## draw_pose / draw_police_pose, so the body moves like the boxes did.
+## `police` uses the officer's pistol arm; otherwise the hero aim arm.
+func pose_model(model: PersonModel, base: Transform3D, armed: bool = false,
+		gun_dip: float = 0.0, police: bool = false) -> void:
+	var swing := _swing()
+	model.transform = _body_xform(base)
+	# Knees bend on the leg that is swinging forward (pitch rising).
+	var knee := stride * lerpf(0.55, 1.05, run_blend)
+	var knee_l := 0.05 + knee * maxf(0.0, cos(phase)) + 0.9 * duck
+	var knee_r := 0.05 + knee * maxf(0.0, -cos(phase)) + 0.9 * duck
+	var arm_l := -swing * 0.78 - 1.35 * duck
+	var arm_r := swing * 0.78 - 1.35 * duck
+	var roll_r := 0.0
+	var elbow := 0.16 + 0.55 * run_blend * stride + 1.1 * duck
+	var elbow_r := elbow
+	if armed:
+		arm_r = -0.42 + 0.15 * swing if police else _armed_right_pitch(swing, gun_dip)
+		roll_r = 0.32
+		elbow_r = 0.05
+	model.set_limbs(swing + 0.12 * duck, -swing + 0.12 * duck, knee_l, knee_r,
+		arm_l, arm_r, roll_r, elbow, elbow_r)
 
 
 func _body_xform(base: Transform3D) -> Transform3D:
@@ -176,6 +245,19 @@ func draw_pose(mesh: MultiMesh, first: int, base: Transform3D, hero: bool = fals
 		armed: bool = false, gun_dip: float = 0.0, weapon_kind: String = "pistol") -> void:
 	var swing := _swing()
 	var body := _body_xform(base)
+	if use_model:
+		# The painted body is drawn by person_model.gd; boxes only for
+		# the hero's held gun (slots 14/15), in the body's real hand.
+		var shown := 14 if hero else BODY_PARTS
+		for i in shown:
+			mesh.set_instance_transform(first + i, base * _hidden_part)
+		if hero and armed:
+			var model_hand := _pistol_hand(body, swing, gun_dip)
+			var model_dip := Vector3(0, -0.22 * gun_dip, 0.08 * gun_dip)
+			var model_ws := _weapon_sizes(weapon_kind)
+			_box_part(mesh, first + 14, model_hand, model_ws[0], model_ws[1] + model_dip)
+			_box_part(mesh, first + 15, model_hand, model_ws[2], model_ws[3] + model_dip)
+		return
 	_box_part(mesh, first, body, Vector3(0.49, 0.54, 0.28), Vector3(0, 1.10, 0))
 	_box_part(mesh, first + 1, body, Vector3(0.28, 0.28, 0.26), Vector3(0, 1.56, 0))
 	_box_part(mesh, first + 2, body, Vector3(0.30, 0.10, 0.28), Vector3(0, 1.75, 0))
@@ -257,7 +339,10 @@ func _pistol_hand(body: Transform3D, swing: float, gun_dip: float) -> Transform3
 	var right_arm := _limb(body, Vector3(0.32, 1.33, 0), right_pitch)
 	right_arm.basis = right_arm.basis.rotated(body.basis.z.normalized(), 0.32)
 	var pistol_angle := Basis.from_euler(Vector3(-right_pitch - 0.60 - gun_dip * 0.65, -0.82, 0.0))
-	return right_arm * Transform3D(pistol_angle, Vector3(0, -0.54, 0))
+	var hand := right_arm * Transform3D(pistol_angle, Vector3(0, -0.54, 0))
+	if use_hand_origin:
+		hand.origin = hand_origin
+	return hand
 
 
 ## Barrel-tip transform in the same local space draw_pose uses (base
@@ -283,6 +368,23 @@ func muzzle_xform(base: Transform3D, armed: bool, gun_dip: float = 0.0, weapon_k
 func draw_police_pose(mesh: MultiMesh, first: int, base: Transform3D, armed: bool = false) -> void:
 	var swing := _swing()
 	var body := _body_xform(base)
+	if use_model:
+		# Painted officer body drawn by person_model.gd; only the pistol
+		# (slot 14) stays a box, held in the body's real right hand.
+		for i in 14:
+			mesh.set_instance_transform(first + i, base * _hidden_part)
+		if armed:
+			var cop_pitch := -0.42 + 0.15 * swing
+			var cop_arm := _limb(body, Vector3(0.32, 1.33, 0), cop_pitch)
+			cop_arm.basis = cop_arm.basis.rotated(body.basis.z.normalized(), 0.32)
+			var cop_angle := Basis.from_euler(Vector3(-cop_pitch - 0.24, -0.82, 0.0))
+			var cop_hand := cop_arm * Transform3D(cop_angle, Vector3(0, -0.54, 0))
+			if use_hand_origin:
+				cop_hand.origin = hand_origin
+			_box_part(mesh, first + 14, cop_hand, Vector3(0.10, 0.09, 0.28), Vector3(0, 0.06, -0.13))
+		else:
+			mesh.set_instance_transform(first + 14, base * _hidden_part)
+		return
 	_box_part(mesh, first, body, Vector3(0.56, 0.65, 0.30), Vector3(0, 1.08, 0))
 	_box_part(mesh, first + 1, body, Vector3(0.28, 0.28, 0.28), Vector3(0, 1.56, 0))
 	_box_part(mesh, first + 2, body, Vector3(0.32, 0.09, 0.32), Vector3(0, 1.74, 0))

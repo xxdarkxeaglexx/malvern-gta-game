@@ -19,6 +19,7 @@ extends CharacterBody3D
 ## Terrain 5000x5000 m, height sampled bilinearly from the same PNG.
 
 const Rig = preload("res://character_rig.gd")
+const PersonModel = preload("res://person_model.gd")
 
 const TERRAIN_SIZE := 5000.0
 const ELEV_RANGE := 68.79  # m; local y = pixel * 68.79
@@ -100,6 +101,7 @@ var _car_cam: Camera3D = null
 var _rig: Rig = Rig.new()
 var _rig_batch: MultiMeshInstance3D
 var _eye_batch: MultiMeshInstance3D
+var _model: PersonModel = null  # people chunk: painted PS2-style body
 var _armed := false
 var _weapons: Node = null  # set by coordinator (set_weapons); read for reload dip
 var _gun_dip := 0.0  # 0..1, eases in/out while the weapon reloads
@@ -182,6 +184,18 @@ func _build_visuals() -> void:
 	_body_root.add_child(_eye_batch)
 	_rig.style_hero()
 	_rig.tint(_rig_batch.multimesh, 0, true)
+	# People chunk (Dec 12): the player is a painted PS2-style body (teal
+	# jacket, 1 draw call). The box batch now only draws the held gun, in
+	# the body's real right hand; the box eyes are not needed.
+	_model = PersonModel.new()
+	_model.name = "CharacterModel"
+	_body_root.add_child(_model)
+	_model.set_outfit(_rig.outfit)
+	_rig.use_model = true
+	_rig.use_hand_origin = true
+	_eye_batch.multimesh.visible_instance_count = 0
+	_eye_batch.visible = false
+	_pose_model()
 	set_armed(_armed)
 
 
@@ -191,6 +205,9 @@ func set_armed(armed: bool) -> void:
 		var mesh := _rig_batch.multimesh
 		_rig.draw_pose(mesh, 0, Transform3D.IDENTITY, true, _armed, 0.0, weapon_kind)
 		mesh.visible_instance_count = Rig.HERO_PARTS if _armed else Rig.HERO_PARTS - 2
+		# With the painted body the batch holds only the gun: skip its
+		# draw call entirely while unarmed.
+		_rig_batch.visible = _armed or not _rig.use_model
 
 
 ## Progression chunk: change the visible hand gun (SMG / shotgun box
@@ -233,6 +250,17 @@ func set_weapons(w: Node) -> void:
 ## Only meaningful while armed; the caller checks has_gun first.
 func get_muzzle_global() -> Transform3D:
 	return global_transform * _rig.muzzle_xform(Transform3D.IDENTITY, _armed, _gun_dip, weapon_kind)
+
+
+## People chunk: pose the painted body from the rig and move the gun's
+## hand point onto the body's real right hand (player-local space, the
+## same space draw_pose and muzzle_xform use).
+func _pose_model() -> void:
+	if _model == null:
+		return
+	_rig.pose_model(_model, Transform3D.IDENTITY, _armed, _gun_dip)
+	if is_inside_tree():
+		_rig.hand_origin = global_transform.affine_inverse() * _model.grip_global()
 
 
 func _build_camera() -> void:
@@ -787,8 +815,10 @@ func _physics_process(delta: float) -> void:
 		dip_target = sin(frac * PI)
 	_gun_dip = lerpf(_gun_dip, dip_target, minf(10.0 * delta, 1.0))
 	_rig.animate(delta, grounded_speed, is_running and grounded_speed > 0.3, false, turn_lean)
+	_pose_model()
 	_rig.draw_pose(_rig_batch.multimesh, 0, Transform3D.IDENTITY, true, _armed, _gun_dip, weapon_kind)
-	_rig.draw_eyes(_eye_batch.multimesh, 0, Transform3D.IDENTITY)
+	if not _rig.use_model:
+		_rig.draw_eyes(_eye_batch.multimesh, 0, Transform3D.IDENTITY)
 
 	# Safety net: never fall through the world (e.g. a hole in the terrain
 	# collision mesh). Only fires when well below sampled ground while airborne.
