@@ -78,6 +78,7 @@ const Radio = preload("res://radio.gd")
 const HorizonRing = preload("res://horizon_ring.gd")
 const NightGlow = preload("res://night_glow.gd")
 const ColorGrade = preload("res://color_grade.gd")
+const BlobShadows = preload("res://blob_shadows.gd")
 
 var height_img: Image  # 512x512, 8-bit via import (lossless); row 0 = north (-Z)
 var gs: Node = null  # GameState autoload
@@ -99,6 +100,7 @@ var gas_stations: Node3D = null  # authenticity chunk: 7 stations, 1 draw
 var fake_signs: Node3D = null  # authenticity chunk: 20 fake-name signs
 var night_glow: Node3D = null  # neon chunk: sign tubes, glow spill, street glints (3 draws at night, 0 by day)
 var color_grade: CanvasLayer = null  # B1: Rockstar colour grade, 1 draw + 1 screen copy (off on Low)
+var blob_shadows: Node3D = null  # B2: soft ground spots under cars + people, 1 draw call
 var art_particles: Node3D = null
 var _env: Environment
 var _sun: DirectionalLight3D
@@ -1348,6 +1350,12 @@ func _build_art_pass() -> void:
 	color_grade = ColorGrade.new()
 	color_grade.name = "ColorGrade"
 	add_child(color_grade)
+	# B2 ground shadows: one batch of soft dark spots under nearby cars
+	# and people (not real shadows: the sun stays shadow-free).
+	blob_shadows = BlobShadows.new()
+	blob_shadows.name = "BlobShadows"
+	add_child(blob_shadows)
+	blob_shadows.call("setup", self)
 	print("ArtPass: day/night + streetlights + streetscape + particles + authenticity built")
 
 
