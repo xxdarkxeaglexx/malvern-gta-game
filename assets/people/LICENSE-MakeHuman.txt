@@ -1,0 +1,8 @@
+The person bodies in this folder (male, male_heavy, female, male_cap,
+male_heavy_cap .glb) are built from the MakeHuman base mesh, targets and
+"game_engine" skeleton/weights shipped in the MPFB2 project
+(https://github.com/makehumancommunity/mpfb2, src/mpfb/data).
+Those assets are released under CC0 1.0 Universal (see MPFB2's
+LICENSE.ASSETS.md). The outfit textures (*.png) were painted by script
+for Hot Railed!!! (tools/people/paint_outfits.py) and contain no
+third-party art.

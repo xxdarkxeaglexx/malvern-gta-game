@@ -3,6 +3,7 @@ extends Node3D
 ## so neither the player, traffic, nor existing gameplay rays can hit them.
 
 const Rig = preload("res://character_rig.gd")
+const PersonModel = preload("res://person_model.gd")
 const ROUTES := "res://assets/pedestrian_routes.json"
 const MAX_PEDESTRIANS := 30  # people+traffic chunk: 12 -> 30 (same shared MultiMesh rig)
 # Downtown centre (police patrol loop centroid): spawns are weighted
@@ -16,6 +17,14 @@ const SPAWN_RADIUS := 65.0
 const DESPAWN_RADIUS := 105.0
 const SIM_STEP := 1.0 / 15.0
 const GUNSHOT_RADIUS := 42.0
+## People chunk (Dec 12): the nearest NEAR_MODELS people within MODEL_IN m
+## are drawn as painted PS2-style bodies (person_model.gd, 1 draw call
+## each); everyone else stays on the shared box batch. A body is kept
+## until its person walks past MODEL_OUT m, so nobody flickers between
+## the two at the edge.
+const NEAR_MODELS := 8
+const MODEL_IN := 30.0
+const MODEL_OUT := 36.0
 
 enum Behavior { WALK, FLEE, COWER, YIELD }
 
@@ -43,12 +52,15 @@ class Civilian:
 	var avoid_offset := Vector2.ZERO
 	var behavior := Behavior.WALK
 	var hold := false  # dead-end hold while fleeing (see _next_edge)
+	var model: PersonModel = null  # near-camera body (people chunk)
 
 var _player: CharacterBody3D
 var _vehicles: Array[CharacterBody3D] = []
 var _batch: MultiMeshInstance3D
 var _eye_batch: MultiMeshInstance3D
 var _crowd: Array[Civilian] = []
+var _free_models: Array[PersonModel] = []
+var _model_total := 0
 var _rng := RandomNumberGenerator.new()
 var _starts := PackedVector2Array()
 var _ends := PackedVector2Array()
@@ -236,6 +248,11 @@ func _physics_process(delta: float) -> void:
 		person.rig.animate(delta, person.speed, person.behavior == Behavior.FLEE,
 			person.behavior == Behavior.COWER, 0.0)
 		var pose := Transform3D(Basis(Vector3.UP, person.heading), person.previous.lerp(person.position, fraction))
+		if person.model != null:
+			person.rig.pose_model(person.model, pose)
+			Rig.hide_range(mesh, i * Rig.BODY_PARTS, Rig.BODY_PARTS)
+			Rig.hide_range(_eye_batch.multimesh, i * 2, 2)
+			continue
 		person.rig.draw_pose(mesh, i * Rig.BODY_PARTS, pose, false)
 		person.rig.draw_eyes(_eye_batch.multimesh, i * 2, pose)
 
@@ -244,6 +261,7 @@ func _refresh(focus: Vector2, space: PhysicsDirectSpaceState3D) -> void:
 	var changed := false
 	for i in range(_crowd.size() - 1, -1, -1):
 		if _xz(_crowd[i].position).distance_squared_to(focus) > DESPAWN_RADIUS * DESPAWN_RADIUS:
+			_release_model(_crowd[i])
 			_crowd.remove_at(i)
 			changed = true
 	if _crowd.size() < MAX_PEDESTRIANS:
@@ -294,6 +312,62 @@ func _refresh(focus: Vector2, space: PhysicsDirectSpaceState3D) -> void:
 		_eye_batch.multimesh.visible_instance_count = _crowd.size() * 2
 	_batch.custom_aabb = AABB(Vector3(focus.x - 115, -10, focus.y - 115), Vector3(230, 100, 230))
 	_eye_batch.custom_aabb = _batch.custom_aabb
+	_assign_models(focus)
+
+
+## People chunk: hand the painted bodies to the nearest people. Runs on
+## the 0.24 s refresh, not every frame.
+func _assign_models(focus: Vector2) -> void:
+	var out_sq := MODEL_OUT * MODEL_OUT
+	var in_sq := MODEL_IN * MODEL_IN
+	var waiting: Array[Civilian] = []
+	for person in _crowd:
+		var d := _xz(person.position).distance_squared_to(focus)
+		if person.model != null:
+			if d > out_sq:
+				_release_model(person)
+		elif d <= in_sq:
+			waiting.append(person)
+	if waiting.is_empty():
+		return
+	waiting.sort_custom(func(a: Civilian, b: Civilian) -> bool:
+		return _xz(a.position).distance_squared_to(focus) < _xz(b.position).distance_squared_to(focus))
+	for person in waiting:
+		var model := _take_model()
+		if model == null:
+			break
+		model.set_outfit(person.rig.outfit)
+		model.visible = true
+		person.model = model
+
+
+func _take_model() -> PersonModel:
+	if not _free_models.is_empty():
+		return _free_models.pop_back()
+	if _model_total >= NEAR_MODELS:
+		return null
+	_model_total += 1
+	var model := PersonModel.new()
+	model.name = "Person%d" % _model_total
+	add_child(model)
+	return model
+
+
+func _release_model(person: Civilian) -> void:
+	if person.model == null:
+		return
+	person.model.visible = false
+	_free_models.append(person.model)
+	person.model = null
+
+
+## Probe-only: how many people are drawn as painted bodies right now.
+func debug_model_count() -> int:
+	var n := 0
+	for person in _crowd:
+		if person.model != null:
+			n += 1
+	return n
 
 
 func _spawn_clear(point: Vector2) -> bool:

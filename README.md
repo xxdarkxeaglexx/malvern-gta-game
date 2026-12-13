@@ -527,9 +527,33 @@ the proof the patched code is what ships).
 | `assets/malvern_heightmap_16bit.png` | Heightmap PNG, sampled at runtime |
 | `web-export/` | Release web export (`index.html`, `index.pck`, `index.wasm`) |
 
+## People chunk (Dec 12): GTA III / PS2-style people
+
+Near people, the player and cops are real low-poly human bodies now, not boxes.
+
+- `person_model.gd` (new): one skinned body (free CC0 MakeHuman base mesh,
+  ~3,270-3,310 tris, 23 bones) with one painted 512x512 outfit texture.
+  1 draw call each. Posed every frame by `character_rig.gd pose_model()` from
+  the same walk numbers the boxes use.
+- `assets/people/`: 5 bodies (male, male_heavy, female, male_cap,
+  male_heavy_cap) + 11 outfits (hero, 8 locals, navy town patrol, tan county
+  deputy). Built by `tools/people/build_bodies.py` and `paint_outfits.py`
+  (free: Python, numpy, scipy, pymeshlab, pygltflib, Pillow).
+- `pedestrians.gd`: the nearest 8 people within 30 m get a body (kept until
+  36 m); everyone else stays on the shared box batch, coloured from the same
+  outfit.
+- `police.gd`: each officer is a body within 34 m of the camera (kept to 40 m).
+- `player.gd`: the player is always a body; the box batch only draws the held
+  gun, moved onto the body's real right hand (muzzle flash follows it).
+- Cost: up to +8 draw calls for people and +4 for cops when all are close and
+  on screen; the player's own draws go from 2 to 1 unarmed (2 armed, same as before). No new lights, no
+  shadows, no gameplay numbers changed.
+- `tools/people/people_preview.gd`: test-picture tool (not used by the game).
+
 Sources: OpenStreetMap © OpenStreetMap contributors (ODbL); elevation USGS
 3DEP. KayKit City Builder Bits 1.0 by Kay Lousberg (www.kaylousberg.com),
-CC0. Credit OSM and KayKit in the game. Work was built by 5 parallel chunks
+CC0. People bodies from the MakeHuman base mesh (MPFB2 assets, CC0).
+Credit OSM and KayKit in the game. Work was built by 5 parallel chunks
 (buildings, character, systems, police, UI) in `v2-work/` and integrated +
 smoke-tested by the coordinator; the v2 chunk folders remain under
 `~/workspace/crime-game-malvern/v2-work/` with their own READMEs.
