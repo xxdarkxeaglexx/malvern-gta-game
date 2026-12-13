@@ -169,34 +169,10 @@ func _build() -> void:
 # ---------------------------------------------------------------- roads
 
 func _paint_roads(b: ArtMeshBuilder) -> void:
-	for poly in [MAIN_N, MAIN_S, PAGE_E, PAGE_W]:
-		for i in range(poly.size() - 1):
-			var a: Vector2 = poly[i]
-			var c: Vector2 = poly[i + 1]
-			var seg := c - a
-			var length := seg.length()
-			if length < 0.5:
-				continue
-			var dir := seg / length
-			var perp := Vector2(-dir.y, dir.x)
-			var yaw := atan2(-dir.x, -dir.y)
-			var ha := _ribbon_h(a)
-			var hc := _ribbon_h(c)
-			var mid_y := lerpf(ha, hc, 0.5) + 0.03
-			var mid := (a + c) * 0.5
-			# Edge lines (solid white, 0.12 m wide) at +-4.6 m.
-			for side in [-1.0, 1.0]:
-				var off: Vector2 = perp * 4.6 * side
-				b.add_box(Vector3(mid.x + off.x, mid_y, mid.y + off.y),
-					Vector3(0.12, 0.02, length), yaw, C_PAINT_WHITE)
-			# Centre dashes: 3 m dash every 9 m, faded yellow.
-			var d := 4.5
-			while d < length - 1.5:
-				var t := d / length
-				var p := a.lerp(c, t)
-				var y := lerpf(ha, hc, t) + 0.03
-				b.add_box(Vector3(p.x, y, p.y), Vector3(0.15, 0.02, 3.0), yaw, C_PAINT_YELLOW)
-				d += 9.0
+	# Lane paint chunk: the edge lines and centre dashes that used to be
+	# raised boxes here are now painted flat on every road by
+	# road_asphalt.gdshader (white edge lines + double yellow centre on
+	# these 10 m streets). Only the crosswalks and stop lines stay here.
 	# Crosswalks + stop lines at the four approaches (8 m out).
 	var ix := Vector2(-34.8, -42.3)
 	_crosswalk(b, ix, Vector2(0.58, 0.82))   # Main, north approach

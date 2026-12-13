@@ -1459,6 +1459,20 @@ func _build_groundwork() -> void:
 	add_child(inst)
 	var tris := 0
 	var cells := 0
+	# Curbs + sidewalks chunk: one shared concrete ShaderMaterial
+	# (sidewalk_concrete.gdshader) for all cells: slab joints, sharp curb
+	# edges, grime. Falls back to the old flat vertex colours if the
+	# shader, the texture or the baked coordinates are missing.
+	var shader: Shader = load("res://sidewalk_concrete.gdshader")
+	var tex: Texture2D = load("res://assets/textures/concrete_tile.png")
+	var concrete: ShaderMaterial = null
+	if shader != null and tex != null:
+		concrete = ShaderMaterial.new()
+		concrete.shader = shader
+		concrete.set_shader_parameter("concrete_tex", tex)
+	else:
+		push_error("Sidewalks: concrete shader or texture missing; old look kept")
+	var shaded := 0
 	for gmi in _all_mesh_instances(inst):
 		if gmi.mesh == null:
 			continue
@@ -1466,12 +1480,17 @@ func _build_groundwork() -> void:
 		var garr: Array = gmi.mesh.surface_get_arrays(0)
 		var gidx: PackedInt32Array = garr[Mesh.ARRAY_INDEX]
 		tris += gidx.size() / 3
+		var am := gmi.mesh as ArrayMesh
+		if concrete != null and am != null and (am.surface_get_format(0) & Mesh.ARRAY_FORMAT_TEX_UV2) != 0:
+			gmi.material_override = concrete
+			shaded += 1
+			continue
 		var mat := StandardMaterial3D.new()
 		mat.vertex_color_use_as_albedo = true
 		mat.albedo_color = Color.WHITE
 		mat.roughness = 0.95
 		gmi.material_override = mat
-	print("Groundwork: cells=%d tris=%d" % [cells, tris])
+	print("Groundwork: cells=%d tris=%d concrete=%d" % [cells, tris, shaded])
 
 
 func _build_buildings() -> void:
@@ -1824,6 +1843,48 @@ func _build_roads() -> void:
 	inst.name = "Roads"
 	add_child(inst)
 	print("Roads: visual only, no collision")
+	_apply_asphalt(inst)
+
+
+## AAA asphalt chunk: every road mesh gets one shared ShaderMaterial
+## (road_asphalt.gdshader + assets/textures/asphalt_tile.png): gravel,
+## cracks, tar seals, wheel paths, gritty edges, worn edge lines, damp
+## gutters and puddles. The road coordinates the shader needs are baked
+## into roads.glb (tools/bake_road_coords.py). Set as material_override
+## before the world-tile split, which copies it to every tile. One
+## material for all tiles, so the draw-call count does not change.
+func _apply_asphalt(inst: Node) -> void:
+	var shader: Shader = load("res://road_asphalt.gdshader")
+	var tex: Texture2D = load("res://assets/textures/asphalt_tile.png")
+	if shader == null or tex == null:
+		push_error("Asphalt: shader or texture missing; roads keep the old look")
+		return
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("asphalt_tex", tex)
+	var done := 0
+	for mi in _all_mesh_instances(inst):
+		var am := mi.mesh as ArrayMesh
+		if am == null or am.get_surface_count() == 0:
+			continue
+		if (am.surface_get_format(0) & Mesh.ARRAY_FORMAT_TEX_UV2) == 0:
+			push_error("Asphalt: %s has no road coordinates (UV2); keeps the old look" % mi.name)
+			continue
+		mi.material_override = mat
+		done += 1
+	print("Asphalt: meshes=%d tex=%dx%d" % [done, tex.get_width(), tex.get_height()])
+	# Puddles mirror the sky: copy the sky's horizon colour (day_night.gd
+	# changes it with the hour) into the shader twice a second. One
+	# parameter on one shared material: no per-tile work.
+	if done > 0 and _sky_mat != null:
+		var timer := Timer.new()
+		timer.name = "AsphaltSkyTint"
+		timer.wait_time = 0.5
+		timer.autostart = true
+		timer.timeout.connect(func() -> void:
+			mat.set_shader_parameter("sky_tint", _sky_mat.sky_horizon_color))
+		add_child(timer)
+		mat.set_shader_parameter("sky_tint", _sky_mat.sky_horizon_color)
 
 
 func _all_mesh_instances(node: Node) -> Array[MeshInstance3D]:
