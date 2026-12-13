@@ -77,6 +77,7 @@ const Progression = preload("res://progression.gd")
 const Radio = preload("res://radio.gd")
 const HorizonRing = preload("res://horizon_ring.gd")
 const NightGlow = preload("res://night_glow.gd")
+const ColorGrade = preload("res://color_grade.gd")
 
 var height_img: Image  # 512x512, 8-bit via import (lossless); row 0 = north (-Z)
 var gs: Node = null  # GameState autoload
@@ -97,6 +98,7 @@ var stop_signs: Node3D = null  # authenticity chunk: 76 stop signs, 1 draw
 var gas_stations: Node3D = null  # authenticity chunk: 7 stations, 1 draw
 var fake_signs: Node3D = null  # authenticity chunk: 20 fake-name signs
 var night_glow: Node3D = null  # neon chunk: sign tubes, glow spill, street glints (3 draws at night, 0 by day)
+var color_grade: CanvasLayer = null  # B1: Rockstar colour grade, 1 draw + 1 screen copy (off on Low)
 var art_particles: Node3D = null
 var _env: Environment
 var _sun: DirectionalLight3D
@@ -669,6 +671,8 @@ func _process(delta: float) -> void:
 			streetscape.set_darkness(d)
 		if night_glow != null:
 			night_glow.call("set_darkness", d)
+		if color_grade != null:
+			color_grade.call("set_darkness", d)
 		if car != null and car.has_method("set_headlights"):
 			car.set_headlights(d > 0.5)
 		if missions != null and missions.target_car != null and is_instance_valid(missions.target_car):
@@ -1339,6 +1343,11 @@ func _build_art_pass() -> void:
 	art_particles.name = "ArtParticles"
 	add_child(art_particles)
 	art_particles.setup(car, _active_camera())
+	# B1 colour grade: warm highlights, teal shadows, contrast, vignette.
+	# Layer -1, so the HUD, buttons and menu are never re-coloured.
+	color_grade = ColorGrade.new()
+	color_grade.name = "ColorGrade"
+	add_child(color_grade)
 	print("ArtPass: day/night + streetlights + streetscape + particles + authenticity built")
 
 
@@ -2179,6 +2188,9 @@ func _apply_quality() -> void:
 		vp.scaling_3d_scale = settings.quality_scale()
 	if art_particles != null and art_particles.has_method("set_enabled"):
 		art_particles.set_enabled(int(settings.get_value("quality")) != 0)
+	# B1 colour grade: off on Low (saves its draw + screen copy).
+	if color_grade != null:
+		color_grade.call("set_enabled", int(settings.get_value("quality")) != 0)
 
 
 # ---------------------------------------------------------------- menu state machine
