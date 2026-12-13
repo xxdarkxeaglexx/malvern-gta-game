@@ -1525,6 +1525,68 @@ func _build_buildings() -> void:
 			count += 1
 			mi.queue_free()
 	print("Buildings KayKit: collision_meshes=%d" % count)
+	_apply_building_facades(inst)
+
+
+## AAA buildings chunk (world graphics step 1): every visual building
+## chunk gets one shared ShaderMaterial (building_facade.gdshader):
+## brick / stucco / stone walls picked per building, window frames,
+## blinds and glass that mirrors the sky, lit rooms at night, tar-and-
+## gravel roofs, grime and rain streaks. One material for all chunks,
+## so the draw-call count does not change. The per-building style and
+## the in-window coordinates are baked into the GLB by
+## tools/bake_facade_coords.py (COLOR alpha + UV2).
+func _apply_building_facades(inst: Node) -> void:
+	var shader: Shader = load("res://building_facade.gdshader")
+	var brick: Texture2D = load("res://assets/textures/facade_brick.png")
+	var weather: Texture2D = load("res://assets/textures/facade_weather.png")
+	if shader == null or brick == null or weather == null:
+		push_error("Facades: shader or texture missing; buildings keep the old look")
+		return
+	var mat: ShaderMaterial = null
+	var done := 0
+	for mi in _all_mesh_instances(inst):
+		if mi.name == "BuildingsCollision" or mi.mesh == null:
+			continue
+		var am := mi.mesh as ArrayMesh
+		if am == null or am.get_surface_count() == 0:
+			continue
+		if (am.surface_get_format(0) & Mesh.ARRAY_FORMAT_TEX_UV2) == 0:
+			push_error("Facades: %s has no window coordinates (UV2); keeps the old look" % mi.name)
+			continue
+		if mat == null:
+			var old_mat := mi.get_active_material(0) as BaseMaterial3D
+			if old_mat == null or old_mat.albedo_texture == null:
+				push_error("Facades: no KayKit material found; buildings keep the old look")
+				return
+			mat = ShaderMaterial.new()
+			mat.shader = shader
+			mat.set_shader_parameter("albedo_tex", old_mat.albedo_texture)
+			mat.set_shader_parameter("brick_tex", brick)
+			mat.set_shader_parameter("weather_tex", weather)
+		mi.material_override = mat
+		done += 1
+	print("Facades: chunks=%d" % done)
+	if mat == null:
+		return
+	# Windows mirror the sky and light up at night: copy the sky's horizon
+	# colour and the darkness into the shader twice a second. Two
+	# parameters on one shared material: no per-chunk work.
+	var timer := Timer.new()
+	timer.name = "FacadeSkyTint"
+	timer.wait_time = 0.5
+	timer.autostart = true
+	timer.timeout.connect(func() -> void:
+		_update_facade_params(mat))
+	add_child(timer)
+	_update_facade_params(mat)
+
+
+func _update_facade_params(mat: ShaderMaterial) -> void:
+	if _sky_mat != null:
+		mat.set_shader_parameter("sky_tint", _sky_mat.sky_horizon_color)
+	if day_night != null:
+		mat.set_shader_parameter("darkness", float(day_night.darkness))
 
 
 ## FPS chunk: cut the terrain and road meshes into WORLD_TILE tiles.

@@ -189,6 +189,37 @@ sidewalk and about 4 m into the road, showing a blank green side wall.
 - Draw calls: 0 added (art-pass shots identical except day_page +3 from a
   traffic car in frame). No new lights, no gameplay number changed.
 
+## AAA buildings — world graphics step 1 (2026-12-13, NOT live until Phoenix deploys)
+Shane's pick (Dec 13): "World graphics", buildings first (trees and sky
+are later, separate steps). One shared ShaderMaterial on all 11 visual
+building chunks, so draw calls do not change; no lights, shadows off.
+- `building_facade.gdshader` (new): walls get red brick (most, the Brick
+  Capital look), dark brick, buff brick, painted stucco or stone block,
+  picked per building, with mortar, lit/shaded brick edges, a few burnt
+  bricks, grime blotches and rain streaks; the old terracotta panels get
+  brick too. Windows get frames, sash bars, a shadowed top, blinds and
+  curtains, glass that mirrors the sky colour and the street (stronger at
+  a slant), and at night about 4 in 10 rooms (most shops) glow warm
+  (emission only). Flat roofs get tar and gravel with stains. Trim,
+  awnings and signs keep their colours. Baked shading is kept. At most 4
+  texture reads a pixel; brick and window detail fades out by 150 m.
+- `tools/bake_facade_coords.py` (new, runs once, tags the GLB): writes
+  the per-building style into COLOR_0 alpha (a building = KayKit tile
+  pieces that touch; 125 buildings), a random number per window into the
+  glass alpha, and the place inside each window (0..1) into a new
+  TEXCOORD_1 (UV2). Same vertices, triangles, nodes and material.
+- `tools/make_facade_tiles.py` (new): our own `facade_brick.png` and
+  `facade_weather.png` (512 px, mipmapped, VRAM compressed).
+- `main.gd`: `_apply_building_facades()` sets the material; a 0.5 s timer
+  copies the sky horizon colour and the darkness into it.
+- Supersedes the unmerged `brick-tiles-dec8` branch (same job, more
+  detail); merging both would clash on the building material.
+- Draw calls (art-pass shots, main -> branch): day 143 -> 142, night 145
+  -> 144, night_page 133 -> 128, library 86 -> 88, museum 91 -> 89,
+  day_page 125 -> 123, closeup_day 129 -> 129, closeup_night 124 -> 125
+  (the swings of a few either way are people and cars in frame; the
+  buildings add none). No gameplay number changed.
+
 ## Camera-clip chunk (2026-11-28, NOT live until Phoenix verifies)
 Shane's report "walks through buildings" was the CHASE CAMERA, measured
 headless in Godot 4.3 on every building before any fix:
